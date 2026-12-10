@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\MeetingRecorder\Services\ChunkPlanner.cs" Link="Linked\ChunkPlanner.cs" />
     <Compile Include="..\..\src\MeetingRecorder\Services\SegmentGate.cs" Link="Linked\SegmentGate.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Services\WerScorer.cs" Link="Linked\WerScorer.cs" />
     <Compile Include="..\..\src\MeetingRecorder\Models\TranscriptSegment.cs" Link="Linked\TranscriptSegment.cs" />
   </ItemGroup>
 

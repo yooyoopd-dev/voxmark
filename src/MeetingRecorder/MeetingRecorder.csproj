@@ -104,6 +104,7 @@
          a Full machine still opens and exports correctly here. -->
     <Compile Remove="Services\WhisperRuntime.cs" />
     <Compile Remove="Services\TranscriptionService.cs" />
+    <Compile Remove="Services\FinalTranscriber.cs" />
   </ItemGroup>
 
 </Project>
