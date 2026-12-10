@@ -210,6 +210,7 @@ public sealed class ExportWindow : ShellWindow
 
             _session.Completed = true;
             SessionStore.Save(_session);
+            try { File.Delete(_session.AutosavePath); } catch (Exception) { }
             RefreshFiles("written");
         }
         catch (Exception ex)

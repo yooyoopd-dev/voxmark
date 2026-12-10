@@ -673,7 +673,16 @@ public sealed class RecordingWindow : ShellWindow
     {
         // Journalled on this thread so a crash cannot lose it, then queued
         // for the UI. The journal is the durable record; the queue is a view.
-        _transcriptStore?.Append(segment);
+        // A failed write keeps the line: it still reaches the session, and so
+        // the Markdown, through the queue.
+        try
+        {
+            _transcriptStore?.Append(segment);
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not journal a transcript line: " + ex.Message);
+        }
         _recognised.Enqueue(segment);
     }
 
@@ -1018,6 +1027,48 @@ public sealed class RecordingWindow : ShellWindow
         catch (Exception)
         {
             // The journal is the durable record; session.json is a summary.
+        }
+
+        if (elapsed - _lastAutosaveAt >= 60)
+        {
+            _lastAutosaveAt = elapsed;
+            WriteAutosave(elapsed);
+        }
+    }
+
+    private double _lastAutosaveAt;
+
+    /// <summary>
+    /// The Markdown as it would read if the meeting stopped now, open marks
+    /// closed at <paramref name="elapsed"/>. A crash that also loses the
+    /// journal replay still leaves this. Temp file then rename, so a crash
+    /// mid-write leaves the previous minute's copy whole. Deleted by the
+    /// export once the real Markdown is written.
+    /// </summary>
+    private void WriteAutosave(double elapsed)
+    {
+        var marks = _session.Marks;
+        var gaps = _session.Gaps;
+        try
+        {
+            var snapshot = _marking.Marks.Select(m => m.Clone()).ToList();
+            snapshot.AddRange(OpenMarksAsBlocks(elapsed));
+            _session.Marks = snapshot.OrderBy(m => m.StartSeconds).ToList();
+            _session.Gaps = _marking.ComputeGaps(elapsed).ToList();
+            _session.AudioDurationSeconds = elapsed;
+
+            var temp = _session.AutosavePath + ".tmp";
+            File.WriteAllText(temp, MarkdownExporter.Build(_session), new System.Text.UTF8Encoding(false));
+            File.Move(temp, _session.AutosavePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not write the autosave: " + ex.Message);
+        }
+        finally
+        {
+            _session.Marks = marks;
+            _session.Gaps = gaps;
         }
     }
 
@@ -1641,15 +1692,27 @@ public sealed class RecordingWindow : ShellWindow
         _session.DroppedBufferCount = _capture.DroppedBuffers;
         _session.EndedAt = DateTimeOffset.Now;
 
+        // The cheap, durable steps first: if a slow step below takes the
+        // process down, the summary and an up-to-date Markdown are on disk.
+        AppPaths.Trace("Stop: session save");
+        try { SessionStore.Save(_session); }
+        catch (Exception ex) { AppPaths.Trace("Stop: session save failed: " + ex.Message); }
+        WriteAutosave(_session.AudioDurationSeconds);
+
+        AppPaths.Trace("Stop: transcript flush");
         StopTranscription();
 
+        AppPaths.Trace("Stop: MP3 finalise");
         _capture.Stop();
         PowerKeepAwake.End();
         _hotkeys.Dispose();
         _journal.Dispose();
         _toast.HideNow();
 
+        AppPaths.Trace("Stop: session save (final)");
         SessionStore.Save(_session);
+
+        AppPaths.Trace("Stop: Markdown write");
 
         var export = new ExportWindow(_session, alreadyWritten: false);
         export.Show();

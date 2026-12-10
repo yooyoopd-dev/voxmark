@@ -12,6 +12,11 @@ public partial class App : Application
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log(e.Exception);
+            e.SetObserved();
+        };
     }
 
     private void OnStartup(object sender, StartupEventArgs e)
@@ -76,9 +81,6 @@ public partial class App : Application
     {
         try
         {
-            var directory = Path.GetDirectoryName(Environment.ProcessPath);
-            if (string.IsNullOrEmpty(directory)) return;
-
             var text = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " +
                        exception.GetType().Name + ": " + exception.Message + "\n" + exception.StackTrace + "\n";
             if (exception.InnerException is { } inner)
@@ -86,7 +88,17 @@ public partial class App : Application
                 text += "Inner: " + inner.Message + "\n" + inner.StackTrace + "\n";
             }
 
-            File.AppendAllText(Path.Combine(directory, "voxmark-crash.log"), text + "\n");
+            // Two copies: beside the exe is where older builds wrote it, and
+            // Documents\VoxMark\ is writable when Program Files is not.
+            var directory = Path.GetDirectoryName(Environment.ProcessPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                try { File.AppendAllText(Path.Combine(directory, "voxmark-crash.log"), text + "\n"); }
+                catch (Exception) { }
+            }
+
+            AppPaths.EnsureRoot();
+            File.AppendAllText(AppPaths.CrashLogPath, text + "\n");
         }
         catch (Exception)
         {

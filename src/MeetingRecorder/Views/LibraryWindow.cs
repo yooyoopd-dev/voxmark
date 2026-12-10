@@ -302,6 +302,19 @@ public sealed class LibraryWindow : ShellWindow
             : Ui.MakeButton("Open folder", null, "LinkButton", (_, _) => OpenFolder(session.SessionFolder));
         if (recovered) action.Foreground = Palette.RecBrush;
 
+        // The last minute's Markdown, written while recording. Readable even
+        // when Finish export cannot rebuild the session.
+        UIElement autosave = new Border();
+        if (recovered && File.Exists(session.AutosavePath))
+        {
+            var open = Ui.MakeButton("Open autosave", null, "LinkButton", (_, _) => OpenFile(session.AutosavePath));
+            open.Margin = new Thickness(0, 0, 10, 0);
+            autosave = open;
+        }
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(autosave);
+        actions.Children.Add(action);
+
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -310,11 +323,11 @@ public sealed class LibraryWindow : ShellWindow
         Grid.SetColumn(identity, 0);
         Grid.SetColumn(stripWell, 1);
         Grid.SetColumn(filesLabel, 2);
-        Grid.SetColumn(action, 3);
+        Grid.SetColumn(actions, 3);
         row.Children.Add(identity);
         row.Children.Add(stripWell);
         row.Children.Add(filesLabel);
-        row.Children.Add(action);
+        row.Children.Add(actions);
 
         if (recovered) stripWell.Visibility = Visibility.Collapsed;
 
@@ -327,6 +340,18 @@ public sealed class LibraryWindow : ShellWindow
             if (!recovered) OpenFolder(session.SessionFolder);
         };
         return card;
+    }
+
+    private static void OpenFile(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not open \"" + path + "\": " + ex.Message);
+        }
     }
 
     private static void OpenFolder(string folder)
