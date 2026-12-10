@@ -45,6 +45,7 @@ public sealed class MeetingPlan
             TranscriptionEnabled = Options.TranscriptionEnabled,
             WhisperModelPath = Options.WhisperModelPath,
             TranscriptionLanguage = Options.TranscriptionLanguage,
+            EnglishMode = Options.EnglishMode,
         },
     };
 }

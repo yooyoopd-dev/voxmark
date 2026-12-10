@@ -49,6 +49,8 @@ public sealed class SetupWindow : ShellWindow
     private readonly CheckBox _transcribeToggle;
     private readonly TextBlock _modelName;
     private readonly TextBlock _languageName;
+    private readonly Dropdown _englishMode;
+    private FrameworkElement? _englishModeRow;
     private readonly TextBlock _transcribeStatus;
 #endif
 
@@ -152,11 +154,20 @@ public sealed class SetupWindow : ShellWindow
         var transcription = TranscriptionSettingsStore.Load();
         _options.WhisperModelPath = transcription.ModelPath;
         _options.TranscriptionLanguage = transcription.Language;
+        _options.EnglishModelPath = transcription.EnglishModelPath;
+        _options.EnglishMode = transcription.EnglishMode;
         _transcriptionPreferred = transcription.Enabled;
 
         _modelName = Ui.Mono("—", 12.5, Palette.AccentTextBrush);
         _modelName.TextTrimming = TextTrimming.CharacterEllipsis;
         _languageName = Ui.Mono("—", 12.5, Palette.AccentTextBrush);
+        _englishMode = new Dropdown("ChipButton") { MinHeight = 26, PopupMinWidth = 200 };
+        _englishMode.SetItems(new (string, object)[] { ("Standard", "standard"), ("English accuracy", "english") });
+        _englishMode.SelectionChanged += value =>
+        {
+            if (value is string mode) _options.EnglishMode = mode;
+            RefreshTranscriptionState();
+        };
         _transcribeStatus = Ui.Wrap("", 11.5, Palette.TextMutedBrush);
 
         _transcribeToggle = new CheckBox { VerticalAlignment = VerticalAlignment.Center };
@@ -178,6 +189,7 @@ public sealed class SetupWindow : ShellWindow
             // another PC would otherwise point at a path that does not exist.
 #if !VOXMARK_LITE
             _transcriptionPreferred = plan.Options.TranscriptionEnabled;
+            _options.EnglishMode = plan.Options.EnglishMode;
 #endif
             _roster.AddRange(plan.Speakers.Select(sp => sp.Clone()));
         }
@@ -369,6 +381,7 @@ public sealed class SetupWindow : ShellWindow
         var speech = TranscriptionSettingsStore.Load();
         _options.WhisperModelPath = speech.ModelPath;
         _options.TranscriptionLanguage = speech.Language;
+        _options.EnglishModelPath = speech.EnglishModelPath;
         RefreshTranscriptionState();
 #endif
     }
@@ -461,6 +474,12 @@ public sealed class SetupWindow : ShellWindow
             Ui.Filler(),
             _languageName,
             SettingsLink()), 4));
+        // Only an English meeting has a choice; the default comes from Settings, a plan keeps its own.
+        _englishModeRow = Pad(Ui.Columns(1,
+            Ui.Text("Recognition mode", 12.5, Palette.TextDimBrush),
+            Ui.Filler(),
+            _englishMode), 4);
+        optionRows.Add(_englishModeRow);
         optionRows.Add(Pad(_transcribeStatus, 4));
 #endif
 
@@ -1140,6 +1159,11 @@ public sealed class SetupWindow : ShellWindow
         _modelName.Text = model.Path.Length > 0 ? model.Name : "None found";
         _languageName.Text = TranscriptionSettingsStore.LanguageName(_options.TranscriptionLanguage);
         _modelName.Foreground = ready ? Palette.AccentTextBrush : Palette.TextMutedBrush;
+        var englishMeeting = string.Equals(_options.TranscriptionLanguage, "en", StringComparison.OrdinalIgnoreCase);
+        if (_englishModeRow is not null) _englishModeRow.Visibility = englishMeeting ? Visibility.Visible : Visibility.Collapsed;
+        _englishMode.Select(_options.EnglishMode == "english" ? "english" : "standard");        var englishFallback = englishMeeting && _options.EnglishMode == "english" &&
+            !TranscriptionSettingsStore.UsesEnglishMode(_options.EnglishMode, _options.TranscriptionLanguage, _options.EnglishModelPath)
+            ? " No English model is set in Settings, so this meeting runs Standard." : "";
 
         _syncingTranscription = true;
         try
@@ -1170,7 +1194,7 @@ public sealed class SetupWindow : ShellWindow
             ? "Ready — words are recognised on this PC while you mark, and land in the Markdown "
               + "under the speaker you marked."
             : "A model is ready. Turn this on to transcribe while you record.")
-            + (slow is null ? "" : " " + slow);
+            + (slow is null ? "" : " " + slow) + englishFallback;
         _transcribeStatus.Foreground = slow is null ? Palette.TextMutedBrush : Palette.WarnBrush;
     }
 
@@ -1259,6 +1283,7 @@ public sealed class SetupWindow : ShellWindow
                 TranscriptionEnabled = _options.TranscriptionEnabled,
 #else
                 TranscriptionEnabled = _transcriptionPreferred,
+                EnglishMode = _options.EnglishMode,
 #endif
             },
         };

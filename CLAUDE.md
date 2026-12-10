@@ -263,10 +263,6 @@ list and the sections it touches as each issue lands.
   exception inside a native callback kills the process unlogged), stop
   writing to a disposed `TranscriptStore`, and write a `{base}_autosave.md`
   every minute while recording.
-- **#28–#29 Two recognition modes** — Standard (today's multilingual
-  pipeline, also the only one for Korean) and English accuracy
-  (`distil-large-v3.5`, `en` fixed, live chunks 6–24 s), chosen per English
-  meeting with Settings as the default.
 - **#30, #31, #33 Post-recording final pass** — re-transcribe the MP3 with
   24–28 s chunks cut at every mark boundary into `transcript.final.jsonl`,
   then replace the Markdown; at most 30 minutes per hour of audio. Live
@@ -489,6 +485,18 @@ audio", so a handover three seconds in is not sailed past while waiting out
 `MinChunkSeconds`. `MinBoundaryChunkSeconds` (2.5 s) is the floor: below it
 the decode degrades enough to lose the words the cut was made to place, so a
 handover that close is left to be resolved by overlap as before.
+
+### Two recognition modes (#29)
+
+**Standard** is the pipeline above, for every language. **English accuracy**
+loads `TranscriptionSettingsStore.EnglishModelPath` (the operator's own
+`ggml-distil-large-v3.5.bin`, never auto-picked from the Models folder), fixes
+the language to `en` and lets live chunks run to 24 s. Settings holds the
+default (`EnglishMode`), Setup offers the choice only for an English meeting,
+and a saved plan keeps its own value. `UsesEnglishMode` is the single rule:
+anything but an English meeting with an English model set runs Standard, and
+the strip says why. The mode used is in `transcription:` (`… / english mode`
+or `… / standard`). `FinalPass` is stored for #30 and does nothing yet.
 
 ## Editions — Lite and Full
 

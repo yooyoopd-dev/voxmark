@@ -41,6 +41,9 @@ public sealed class SettingsWindow : ShellWindow
     private readonly Dropdown _language;
     private readonly Dropdown _engine;
     private readonly Dropdown _accuracy;
+    private readonly TextBlock _englishModelName;
+    private readonly Dropdown _englishMode;
+    private readonly Dropdown _finalPass;
     private readonly TextBox _vocabulary;
     private readonly TextBox _corrections;
     private readonly Dropdown _dictionaryLanguage;
@@ -155,6 +158,25 @@ public sealed class SettingsWindow : ShellWindow
             if (value is string accuracy) Speech(s => s.Accuracy = accuracy);
         };
         _accuracy.Select(string.IsNullOrWhiteSpace(speech.Accuracy) ? "auto" : speech.Accuracy.Trim().ToLowerInvariant());
+
+        _englishModelName = Ui.Mono("—", 12.5, Palette.TextBodyBrush);
+        _englishModelName.TextTrimming = TextTrimming.CharacterEllipsis;
+
+        _englishMode = new Dropdown("ChipButton") { MinHeight = 26, PopupMinWidth = 200 };
+        _englishMode.SetItems(new (string, object)[] { ("Standard", "standard"), ("English accuracy", "english") });
+        _englishMode.SelectionChanged += value =>
+        {
+            if (value is string mode) Speech(s => s.EnglishMode = mode);
+        };
+        _englishMode.Select(speech.EnglishMode == "english" ? "english" : "standard");
+
+        _finalPass = new Dropdown("ChipButton") { MinHeight = 26, PopupMinWidth = 200 };
+        _finalPass.SetItems(new (string, object)[] { ("Off", "off"), ("Ask after the meeting", "ask"), ("Always", "auto") });
+        _finalPass.SelectionChanged += value =>
+        {
+            if (value is string pass) Speech(s => s.FinalPass = pass);
+        };
+        _finalPass.Select(speech.FinalPass is "ask" or "auto" ? speech.FinalPass : "off");
 
         // The dictionary is kept per language, and the boxes show one
         // language at a time — the one this PC recognises by default first.
@@ -324,6 +346,38 @@ public sealed class SettingsWindow : ShellWindow
             Ui.Vertical(2, Ui.Text("Speech model", 13.5, Palette.TextBrush), _modelName),
             browse);
 
+        var englishBrowse = Ui.MakeButton("Browse…", null, "ChipButton", (_, _) => BrowseForModel(english: true));
+        englishBrowse.Margin = new Thickness(10, 0, 0, 0);
+        var englishClear = Ui.MakeButton("Clear", null, "LinkButton", (_, _) =>
+        {
+            Speech(s => s.EnglishModelPath = "");
+            RefreshModel();
+        });
+        englishClear.Margin = new Thickness(8, 0, 0, 0);
+        englishClear.VerticalAlignment = VerticalAlignment.Center;
+
+        var englishModelRow = Ui.Columns(0,
+            Ui.Vertical(2, Ui.Text("English accuracy model", 13.5, Palette.TextBrush), _englishModelName),
+            englishBrowse,
+            englishClear);
+
+        var englishModeRow = Ui.Columns(1,
+            Ui.Text("English meetings start in", 13.5, Palette.TextBrush),
+            Ui.Filler(),
+            _englishMode);
+
+        var finalPassRow = Ui.Columns(1,
+            Ui.Text("Re-transcribe after recording", 13.5, Palette.TextBrush),
+            Ui.Filler(),
+            _finalPass);
+
+        var modeNote = Ui.Wrap(
+            "Standard is the model above, for every language. English accuracy uses its own file " +
+            "(for example ggml-distil-large-v3.5.bin) with longer live chunks, only for meetings in English — " +
+            "a Korean or auto-detect meeting always runs Standard, and so does an English one when no English " +
+            "model is set. Setup can change the mode per meeting.",
+            11.5, Palette.TextMutedBrush);
+
         var languageRow = Ui.Columns(1,
             Ui.Text("Language", 13.5, Palette.TextBrush),
             Ui.Filler(),
@@ -395,10 +449,13 @@ public sealed class SettingsWindow : ShellWindow
             11.5, Palette.TextMutedBrush);
         note.Margin = new Thickness(0, 10, 0, 0);
 
-        return Card(Ui.Vertical(0, Pad(modelRow), Pad(_modelStatus, 4), Pad(_gpuStatus, 4),
-                                Ui.Rule(), Pad(languageRow), Ui.Rule(), Pad(engineRow), Ui.Rule(),
-                                Pad(accuracyRow), Ui.Rule(), Pad(vocabularyRow, 10), Ui.Rule(),
-                                Pad(cudaRow), note));
+        // Grouped: which files, how a meeting is recognised, what it is told, where it runs.
+        return Card(Ui.Vertical(0,
+            Sub("Models"), Pad(modelRow), Pad(_modelStatus, 4), Ui.Rule(), Pad(englishModelRow),
+            Sub("Recognition"), Pad(languageRow), Ui.Rule(), Pad(englishModeRow), Pad(modeNote, 2), Ui.Rule(),
+            Pad(accuracyRow), Ui.Rule(), Pad(finalPassRow),
+            Sub("Dictionary"), Pad(vocabularyRow, 10),
+            Sub("Engine"), Pad(engineRow), Pad(_gpuStatus, 4), Ui.Rule(), Pad(cudaRow), note));
     }
 #endif
 
@@ -445,6 +502,13 @@ public sealed class SettingsWindow : ShellWindow
     {
         var label = Ui.Section(text);
         label.Margin = new Thickness(0, 0, 0, 10);
+        return label;
+    }
+
+    private static FrameworkElement Sub(string text)
+    {
+        var label = Ui.Text(text.ToUpperInvariant(), 10.5, Palette.TextMutedBrush);
+        label.Margin = new Thickness(0, 14, 0, 2);
         return label;
     }
 
@@ -547,7 +611,7 @@ public sealed class SettingsWindow : ShellWindow
 
 #if !VOXMARK_LITE
     /// <summary>Pick a model file by hand, for anyone not using the Models folder.</summary>
-    private void BrowseForModel()
+    private void BrowseForModel(bool english = false)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -570,13 +634,26 @@ public sealed class SettingsWindow : ShellWindow
 
         if (dialog.ShowDialog(this) != true) return;
 
-        Speech(s => s.ModelPath = dialog.FileName);
+        if (english) Speech(s => s.EnglishModelPath = dialog.FileName);
+        else Speech(s => s.ModelPath = dialog.FileName);
         RefreshModel();
     }
 
     private void RefreshModel()
     {
-        var model = WhisperRuntime.ResolveModel(TranscriptionSettingsStore.Load().ModelPath);
+        var settings = TranscriptionSettingsStore.Load();
+        var model = WhisperRuntime.ResolveModel(settings.ModelPath);
+        if (string.IsNullOrWhiteSpace(settings.EnglishModelPath))
+        {
+            _englishModelName.Text = "Not set — English meetings run Standard";
+            _englishModelName.Foreground = Palette.TextMutedBrush;
+        }
+        else
+        {
+            var english = WhisperRuntime.ResolveModel(settings.EnglishModelPath);
+            _englishModelName.Text = english.IsUsable ? english.Name : english.Name + " — " + english.Problem;
+            _englishModelName.Foreground = english.IsUsable ? Palette.AccentTextBrush : Palette.WarnBrush;
+        }
 
         _modelName.Text = model.Path.Length > 0 ? model.Name : "None found";
         _modelName.Foreground = model.IsUsable ? Palette.AccentTextBrush : Palette.TextMutedBrush;

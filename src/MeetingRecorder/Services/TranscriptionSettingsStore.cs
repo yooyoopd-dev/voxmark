@@ -85,7 +85,30 @@ public static class TranscriptionSettingsStore
         /// under one of them — a forced CPU is slow but never wrong.
         /// </summary>
         public string Engine { get; set; } = "auto";
+
+        /// <summary>
+        /// The English-accuracy model (distil-large-v3.5 is the one the plan names),
+        /// or empty. Never auto-picked from the Models folder: an English-only
+        /// model chosen by accident would ruin a Korean meeting.
+        /// </summary>
+        public string EnglishModelPath { get; set; } = "";
+
+        /// <summary>"standard" (default) or "english": what an English meeting starts with.</summary>
+        public string EnglishMode { get; set; } = "standard";
+
+        /// <summary>"off" (default), "ask" or "auto": the post-recording final pass (#30). Stored only for now.</summary>
+        public string FinalPass { get; set; } = "off";
     }
+
+    /// <summary>
+    /// Whether a meeting runs the English-accuracy pipeline: asked for, the
+    /// meeting is English, and the English model is set. Anything else is
+    /// Standard — Korean and auto-detect meetings always are.
+    /// </summary>
+    public static bool UsesEnglishMode(string? mode, string? language, string? englishModelPath) =>
+        string.Equals(mode?.Trim(), "english", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(string.IsNullOrWhiteSpace(language) ? "en" : language.Trim(), "en", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(englishModelPath);
 
     /// <summary>The language every meeting starts in until Settings says otherwise.</summary>
     public const string DefaultLanguage = "en";

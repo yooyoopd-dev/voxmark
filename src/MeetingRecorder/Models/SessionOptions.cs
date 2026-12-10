@@ -61,4 +61,14 @@ public sealed class SessionOptions
     /// which only speak English and are markedly better at it.
     /// </summary>
     public string TranscriptionLanguage { get; set; } = "en";
+
+    /// <summary>
+    /// "standard" or "english" — asked for. A plan keeps its own value. The
+    /// recogniser falls back to Standard when the meeting is not English or
+    /// no English model is set; <see cref="EnglishModelPath"/> is the machine's.
+    /// </summary>
+    public string EnglishMode { get; set; } = "standard";
+
+    /// <summary>The English-accuracy model file, copied from Settings at setup. Not saved with a plan.</summary>
+    public string EnglishModelPath { get; set; } = "";
 }

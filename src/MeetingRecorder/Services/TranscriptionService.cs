@@ -62,6 +62,17 @@ public sealed class TranscriptionService : IDisposable
 
     private double _maxChunkSeconds = GpuMaxChunkSeconds;
 
+    /// <summary>English-accuracy mode's longer ceilings (#29): fewer cuts mid-sentence for distil-large-v3.5.</summary>
+    private const double EnglishGpuMaxChunkSeconds = 24.0;
+
+    private const double EnglishCpuMaxChunkSeconds = 24.0;
+
+    /// <summary>Set by <see cref="Prepare"/>: true when this meeting runs English-accuracy mode.</summary>
+    private bool _english;
+
+    /// <summary>Why English mode was asked for but not used, or null.</summary>
+    private string? _modeNotice;
+
     /// <summary>
     /// A chunk whose loudest sample is under this (−60 dBFS) is a muted
     /// input or digital silence, not a quiet room — a room microphone's
@@ -204,6 +215,25 @@ public sealed class TranscriptionService : IDisposable
             if (WhisperRuntime.Probe() is { } runtimeProblem) return Fault(runtimeProblem);
 
             var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath);
+            _english = false;
+            if (string.Equals(_options.EnglishMode, "english", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TranscriptionSettingsStore.UsesEnglishMode(_options.EnglishMode, _options.TranscriptionLanguage, _options.EnglishModelPath))
+                {
+                    _modeNotice = string.IsNullOrWhiteSpace(_options.EnglishModelPath)
+                        ? "No English model is set — running Standard."
+                        : "English mode is for English meetings — running Standard.";
+                }
+                else if (WhisperRuntime.ResolveModel(_options.EnglishModelPath) is { IsUsable: true } englishModel)
+                {
+                    model = englishModel;
+                    _english = true;
+                }
+                else
+                {
+                    _modeNotice = "The English model could not be used — running Standard.";
+                }
+            }
             if (!model.IsUsable) return Fault(model.Problem ?? "No speech model is available.");
             _model = model;
 
@@ -262,7 +292,10 @@ public sealed class TranscriptionService : IDisposable
 
             var onGpu = !string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase);
             _minChunkSeconds = onGpu ? GpuMinChunkSeconds : CpuMinChunkSeconds;
-            _maxChunkSeconds = onGpu ? GpuMaxChunkSeconds : CpuMaxChunkSeconds;
+            _maxChunkSeconds = _english
+                ? (onGpu ? EnglishGpuMaxChunkSeconds : EnglishCpuMaxChunkSeconds)
+                : (onGpu ? GpuMaxChunkSeconds : CpuMaxChunkSeconds);
+            var language = _english ? "en" : _options.TranscriptionLanguage;
 
             // The vocabulary becomes whisper's initial prompt: text the
             // decoder is told it has "already heard", which biases every
@@ -274,7 +307,6 @@ public sealed class TranscriptionService : IDisposable
             // side of every correction joins it, so a rule in Settings both
             // nudges the decoder towards the right word and rewrites the
             // wrong one if it comes out anyway.
-            var language = _options.TranscriptionLanguage;
             var corrections = TranscriptDictionary.Parse(TranscriptDictionary.CorrectionsFor(tuning, language));
             _corrections = TranscriptDictionary.Compile(corrections);
             var rules = _corrections;
@@ -293,12 +325,13 @@ public sealed class TranscriptionService : IDisposable
                 "fast" => false,
                 _ => onGpu,
             };
-            _processor = ConfigureBuilder(_factory.CreateBuilder(), _options.TranscriptionLanguage, prompt, beam)
+            _processor = ConfigureBuilder(_factory.CreateBuilder(), language, prompt, beam)
                 .WithSegmentEventHandler(OnSegment)
                 .Build();
 
             Description = WhisperRuntime.ShortModelName(model.Name) + " / " +
-                          (_options.TranscriptionLanguage.Length > 0 ? _options.TranscriptionLanguage : "en") + " / " +
+                          (language.Length > 0 ? language : "en") + " / " +
+                          (_english ? "english mode" : "standard") + " / " +
                           WhisperRuntime.LoadedRuntimeLabel +
                           (beam ? " / beam 5" : "") +
                           (prompt.Length > 0 ? " / vocabulary" : "") +
@@ -319,7 +352,7 @@ public sealed class TranscriptionService : IDisposable
             };
             _worker.Start();
 
-            StatusChanged?.Invoke(model.Warning ?? "Listening");
+            StatusChanged?.Invoke(model.Warning ?? _modeNotice ?? "Listening");
             return null;
         }
         catch (Exception ex)
