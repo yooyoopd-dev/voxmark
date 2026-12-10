@@ -23,6 +23,7 @@ public sealed class TranscriptStore : IDisposable
 {
     private readonly FileStream _stream;
     private readonly object _lock = new();
+    private bool _disposed;
 
     public TranscriptStore(string path)
     {
@@ -75,6 +76,10 @@ public sealed class TranscriptStore : IDisposable
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
         lock (_lock)
         {
+            // A late segment from a decode that outlived Stop. Dropped rather
+            // than thrown: the throw used to land in a native callback and
+            // take the process down.
+            if (_disposed) return;
             _stream.Write(bytes, 0, bytes.Length);
             // Not Flush(): the point is to survive a power cut, so the OS
             // write-back cache has to reach the device too.
@@ -87,7 +92,11 @@ public sealed class TranscriptStore : IDisposable
 
     public void Dispose()
     {
-        lock (_lock) _stream.Dispose();
+        lock (_lock)
+        {
+            _disposed = true;
+            _stream.Dispose();
+        }
     }
 
     /// <summary>

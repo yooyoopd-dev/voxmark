@@ -103,8 +103,33 @@ public static class AppPaths
 
     public static IReadOnlyList<string> Diagnostics => Notes;
 
-    public static void Note(string message) =>
-        Notes.Add("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + message);
+    public static void Note(string message)
+    {
+        // Also called from the recognition worker thread now.
+        lock (Notes) Notes.Add("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + message);
+    }
+
+    /// <summary>Documents\VoxMark\voxmark-crash.log — beside the exe is not always writable.</summary>
+    public static string CrashLogPath => Path.Combine(Root, "voxmark-crash.log");
+
+    /// <summary>
+    /// A Note that also reaches the crash log on disk. For the Stop path: the
+    /// in-memory Log dies with the process, and the last line written before
+    /// a crash is the one that says which step it was in.
+    /// </summary>
+    public static void Trace(string message)
+    {
+        Note(message);
+        try
+        {
+            EnsureRoot();
+            File.AppendAllText(CrashLogPath, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + message + "\n");
+        }
+        catch (Exception)
+        {
+            // A breadcrumb is never worth a failure of its own.
+        }
+    }
 
     /// <summary>"Weekly Product Review" → "weekly-product-review".</summary>
     public static string Slugify(string title)

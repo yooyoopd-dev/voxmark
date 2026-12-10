@@ -90,6 +90,9 @@ public sealed class RecordingSession
     [JsonIgnore] public string JournalPath => Path.Combine(SessionFolder, "marks.jsonl");
     [JsonIgnore] public string TranscriptPath => Path.Combine(SessionFolder, "transcript.jsonl");
 
+    /// <summary>The Markdown rewritten every minute while recording; deleted once the export has written the real one.</summary>
+    [JsonIgnore] public string AutosavePath => Path.Combine(SessionFolder, CombinedStem() + "_autosave.md");
+
     /// <summary>Speakers that appear in the Markdown roster — absent ones keep their slot but are left out.</summary>
     [JsonIgnore] public IEnumerable<Speaker> PresentSpeakers => Speakers.Where(s => !s.IsAbsent);
 

@@ -917,7 +917,25 @@ public sealed class TranscriptionService : IDisposable
         return output;
     }
 
+    /// <summary>
+    /// Runs inside whisper.cpp's native callback, where an exception is not
+    /// catchable further up — it kills the process with no log. So nothing
+    /// leaves here.
+    /// </summary>
     private void OnSegment(SegmentData data)
+    {
+        try
+        {
+            HandleSegment(data);
+        }
+        catch (Exception ex)
+        {
+            try { AppPaths.Trace("Transcript segment dropped: " + ex.GetType().Name + ": " + ex.Message); }
+            catch (Exception) { }
+        }
+    }
+
+    private void HandleSegment(SegmentData data)
     {
         var text = data.Text is { } raw ? raw.Trim() : "";
         if (text.Length == 0) return;
