@@ -4,13 +4,12 @@ using MeetingRecorder.Models;
 namespace MeetingRecorder.Services;
 
 /// <summary>
-/// Writes the session Markdown exactly per the design guide's output
-/// contract (section 10). An LLM consumes this file, so the shape is fixed:
-/// field order, the separate "## Gaps" table, and the
-/// <c>HH:MM:SS.mmm</c> timestamps measured from the start of
-/// <c>audio_file</c> are all load-bearing. The guide flags the format as its
-/// own proposal rather than a settled requirement — so changing it is a real
-/// decision to confirm, not a refactor.
+/// Writes the session Markdown: front matter, then the recognised transcript
+/// under each speaker turn — or, for a session with no transcript, the
+/// section 10 segments and gaps tables. Timestamps are <c>HH:MM:SS.mmm</c>
+/// measured from the start of <c>audio_file</c>, and each time is printed
+/// once. No instructions for a downstream agent are written; the file is the
+/// record, and what to do with it is left to whoever reads it.
 ///
 /// UTF-8, LF, no BOM.
 /// </summary>
@@ -131,12 +130,10 @@ public static class MarkdownExporter
 
         if (whole)
         {
-            // audio_file still answers "which audio is this about?", and then
-            // hands over to a list rather than naming one of several files and
-            // implying the rest do not exist.
-            sb.Append("audio_file: ").Append(combined!.Count).Append(" files — see audio_files\n");
+            // One list of every file, rather than one file named plus a count
+            // of the rest that said the same thing twice.
             sb.Append("audio_files:\n");
-            foreach (var each in combined)
+            foreach (var each in combined!)
             {
                 sb.Append("  - file: ").Append(each.FileName).Append('\n');
                 sb.Append("    start: ").Append(Timestamp(each.StartSeconds)).Append('\n');
@@ -150,10 +147,11 @@ public static class MarkdownExporter
 
         sb.Append("audio_format: ").Append(session.AudioFormatDescription).Append('\n');
 
+        // The timebase is stated here once. It used to be repeated under the
+        // table heading and again in the Notes.
         if (whole)
         {
-            sb.Append("audio_parts: ").Append(combined!.Count).Append(" (this file covers all of them)\n");
-            sb.Append("timebase: offset from the start of part 1, continuing across every file\n");
+            sb.Append("timebase: offset from the start of the first file, continuous across every file\n");
         }
         else if (split)
         {
@@ -161,7 +159,7 @@ public static class MarkdownExporter
             sb.Append("audio_part_start: ").Append(Timestamp(part.StartSeconds)).Append('\n');
             sb.Append("audio_part_end: ").Append(Timestamp(part.EndSeconds)).Append('\n');
             sb.Append("session_duration: ").Append(Timestamp(session.AudioDurationSeconds)).Append('\n');
-            sb.Append("timebase: offset from the start of part 1, continuing across every part; ");
+            sb.Append("timebase: offset from the start of part 1; ");
             sb.Append("subtract audio_part_start to seek inside audio_file\n");
         }
         else
@@ -171,7 +169,6 @@ public static class MarkdownExporter
 
         sb.Append("paused_total: ").Append(Timestamp(session.PausedTotalSeconds)).Append('\n');
         sb.Append("wall_clock_end: ").Append(session.EndedAt.ToString("yyyy-MM-ddTHH:mm:sszzz")).Append('\n');
-        sb.Append("marking: manual, single operator\n");
         sb.Append("speakers:\n");
 
         // Absent speakers keep their slot but are left out of the roster, so
@@ -185,11 +182,8 @@ public static class MarkdownExporter
 
         sb.Append("unmarked_duration: ").Append(Timestamp(gaps.Sum(g => g.Duration))).Append('\n');
 
-        // Appended after the section 10 keys rather than woven among them, so
-        // a reader that knows only the original contract sees it unchanged.
-        // Absent entirely when nothing was recognised, which is what keeps a
-        // Lite-recorded session byte-identical to what it always was.
-        if (segments.Count > 0)
+        var blocks = TranscriptMapper.Blocks(segments, marks);
+        if (blocks.Count > 0)
         {
             sb.Append("transcription: ").Append(Yaml(session.TranscriptionDescription.Length > 0
                 ? "whisper " + session.TranscriptionDescription
@@ -206,33 +200,33 @@ public static class MarkdownExporter
         if (whole) sb.Append(" — complete session");
         sb.Append("\n\n");
 
-        // The brief comes first, before the data it is about. It used to sit
-        // last with a pointer under the title, on the reasoning that the
-        // section 10 contract should open the file — but a pointer is only as
-        // good as the reader that follows it, and an agent handed this file
-        // acts on what it reads first. The contract is unchanged, only later
-        // in the document.
-        AppendAgentInstructions(sb, part, partCount, segments.Count > 0, whole);
+        // With a transcript, the transcript *is* the speaker timeline: every
+        // mark appears there under its own start and end, so the segments
+        // table and the gaps table would only print the same times again.
+        // Without one, those two tables are all the file has to say.
+        if (blocks.Count > 0)
+        {
+            AppendTranscript(sb, session, marks, blocks, numbers);
+        }
+        else
+        {
+            AppendTables(sb, session, marks, gaps, numbers);
+        }
 
+        AppendNotes(sb, session, marks, segments, numbers);
+
+        return sb.ToString().TrimEnd('\n') + "\n";
+    }
+
+    /// <summary>
+    /// The operator's marks and the unmarked ranges, for a session with no
+    /// recognised speech.
+    /// </summary>
+    private static void AppendTables(StringBuilder sb, RecordingSession session,
+                                     IReadOnlyList<Mark> marks, IReadOnlyList<Gap> gaps,
+                                     IReadOnlyDictionary<long, int> numbers)
+    {
         sb.Append("## Speaker segments\n\n");
-        sb.Append("Speaker segments in chronological order. Each row is one continuous\n");
-        sb.Append("turn marked by the operator during the meeting.\n");
-        if (split)
-        {
-            sb.Append("\nTimes are offsets from the start of part 1, not from the start of\n");
-            sb.Append("this file. This file begins at ").Append(Timestamp(part.StartSeconds))
-              .Append(" — subtract that to seek within it.\n");
-        }
-        if (whole)
-        {
-            sb.Append("\nThe audio was written as ").Append(combined!.Count)
-              .Append(" MP3 files, but this document covers the whole\n");
-            sb.Append("meeting: every mark, gap and transcript line is here, on one continuous\n");
-            sb.Append("timeline that starts at the beginning of the first file. Use `audio_files`\n");
-            sb.Append("above to find which file holds a given time, and subtract that file's\n");
-            sb.Append("`start` to seek inside it.\n");
-        }
-        sb.Append('\n');
         sb.Append("| # | speaker | name | start | end | duration |\n");
         sb.Append("|---|---------|------|-------|-----|----------|\n");
 
@@ -248,8 +242,9 @@ public static class MarkdownExporter
               .Append(" |\n");
         }
 
+        if (gaps.Count == 0) return;
+
         sb.Append("\n## Gaps\n\n");
-        sb.Append("Ranges with no speaker marked. Transcribe these, but attribute with care.\n\n");
         sb.Append("| start | end | duration |\n");
         sb.Append("|-------|-----|----------|\n");
         foreach (var gap in gaps)
@@ -259,349 +254,125 @@ public static class MarkdownExporter
               .Append(" | ").Append(Timestamp(gap.Duration))
               .Append(" |\n");
         }
+    }
 
-        AppendTranscript(sb, session, marks, segments, numbers);
-
-        sb.Append("\n## Notes\n\n");
-        if (whole)
-        {
-            sb.Append("- This session was recorded as ").Append(combined!.Count)
-              .Append(" MP3 files. This document covers all of them;\n");
-            sb.Append("  each file also has its own Markdown beside it, holding only its own\n");
-            sb.Append("  stretch of the meeting.\n");
-            sb.Append("- All times are offsets from the start of the first file and run\n");
-            sb.Append("  continuously across the set — they do not restart per file.\n");
-            sb.Append("- The audio itself was not joined. A turn that ran across a file boundary\n");
-            sb.Append("  is one unbroken row here, and its speech is split across two MP3s.\n");
-        }
-        else if (split)
-        {
-            sb.Append("- This session was recorded as ").Append(partCount)
-              .Append(" MP3 files; this is part ").Append(part.Index)
-              .Append(", covering ").Append(Timestamp(part.StartSeconds))
-              .Append(" to ").Append(Timestamp(part.EndSeconds))
-              .Append(" of the session.\n");
-            sb.Append("- All times are offsets from the start of part 1. To seek inside this\n");
-            sb.Append("  file, subtract audio_part_start (")
-              .Append(Timestamp(part.StartSeconds)).Append(").\n");
-            sb.Append("- A turn that ran across the file boundary appears in both files, cut at\n");
-            sb.Append("  the boundary, so neither file loses the speech.\n");
-        }
-        else
-        {
-            sb.Append("- All times are offsets into audio_file.\n");
-        }
+    /// <summary>
+    /// Facts about this recording that the timeline alone does not show.
+    /// Written only when there is at least one; general remarks about how the
+    /// file is laid out or how recognition works are deliberately not here.
+    /// </summary>
+    private static void AppendNotes(StringBuilder sb, RecordingSession session,
+                                    IReadOnlyList<Mark> marks, IReadOnlyList<TranscriptSegment> segments,
+                                    IReadOnlyDictionary<long, int> numbers)
+    {
+        var notes = new List<string>();
 
         if (session.PauseCount > 0)
         {
-            sb.Append("- Recording was paused ").Append(session.PauseCount)
-              .Append(session.PauseCount == 1 ? " time" : " times")
-              .Append("; the paused time is absent from both the audio and this table.\n");
+            notes.Add("Recording was paused " + session.PauseCount +
+                      (session.PauseCount == 1 ? " time" : " times") +
+                      "; the paused time is absent from the audio.");
         }
-        if (segments.Count > 0)
+
+        if (segments.Count > 0 && session.TranscriptionDroppedSeconds >= 1)
         {
-            sb.Append("- Speech was recognised on this machine by whisper");
-            if (session.TranscriptionDescription.Length > 0)
-            {
-                sb.Append(" (").Append(session.TranscriptionDescription).Append(')');
-            }
-            sb.Append("; the words are the recogniser's, the speaker attribution is the operator's.\n");
-            sb.Append("- A transcript segment is attributed to the mark it overlaps most. Segment\n");
-            sb.Append("  boundaries follow the recogniser rather than the speaker changes, so one that\n");
-            sb.Append("  straddles a handover is given whole to whoever holds more of it.\n");
-
-            if (session.TranscriptionDroppedSeconds >= 1)
-            {
-                sb.Append("- Recognition fell behind and ")
-                  .Append(Timestamp(session.TranscriptionDroppedSeconds))
-                  .Append(" of audio was never transcribed; that time is complete in the MP3 " +
-                          "and can be re-transcribed from it.\n");
-            }
+            notes.Add("Recognition fell behind; " + Timestamp(session.TranscriptionDroppedSeconds) +
+                      " of audio was not transcribed (it is complete in the MP3).");
         }
 
-        // The mark-start offset is deliberately *not* noted here. The guide's
-        // own sample output carries the line, but it describes how the marks
-        // were made rather than what they say, and every reader of this file
-        // has already been told to treat the table as the operator's record.
-        // The raw press time is still journalled per mark, so the offset
-        // remains recoverable without stating it in a file meant for an LLM.
         foreach (var mark in marks)
         {
             if (!mark.AutoClosed) continue;
             var speaker = session.SpeakerForSlot(mark.SpeakerSlot);
-            sb.Append("- Mark ").Append(numbers.TryGetValue(mark.Id, out var number) ? number : 0)
-              .Append(" (").Append(speaker?.Id ?? "S?").Append(", ")
-              .Append(Timestamp(mark.StartSeconds))
-              .Append(") was auto-closed when recording stopped.\n");
+            notes.Add("Mark " + (numbers.TryGetValue(mark.Id, out var number) ? number : 0) +
+                      " (" + (speaker?.Id ?? "S?") + ", " + Timestamp(mark.StartSeconds) +
+                      ") was auto-closed when recording stopped.");
         }
 
-        sb.Append(session.Options.AllowOverlappingMarks
-            ? "- Overlapping marks were allowed; two rows may cover the same range.\n"
-            : "- Overlapping speech was not recorded separately in this session.\n");
+        if (session.Options.AllowOverlappingMarks)
+        {
+            notes.Add("Overlapping marks were allowed; two turns may cover the same range.");
+        }
 
         if (session.DroppedBufferCount > 0)
         {
-            sb.Append("- ").Append(session.DroppedBufferCount)
-              .Append(" capture buffer(s) were dropped during encoding; the audio may skip briefly.\n");
+            notes.Add(session.DroppedBufferCount +
+                      " capture buffer(s) were dropped during encoding; the audio may skip briefly.");
         }
 
-        foreach (var note in session.Notes)
+        notes.AddRange(session.Notes);
+
+        if (notes.Count == 0) return;
+
+        if (!sb.ToString().EndsWith("\n\n", StringComparison.Ordinal)) sb.Append('\n');
+        sb.Append("## Notes\n\n");
+        foreach (var note in notes)
         {
             sb.Append("- ").Append(note).Append('\n');
         }
-
-        return sb.ToString();
     }
 
     /// <summary>
-    /// The standing brief for whoever picks this file up — in practice an LLM
-    /// handed the Markdown, usually with the MP3. Everything above says what
-    /// was recorded; this says what to do with it, so the operator does not
-    /// have to write the same prompt after every meeting.
+    /// The recognised words, one turn per heading in chronological order.
     ///
-    /// The brief branches at *read* time rather than here, because the export
-    /// cannot know what the agent will actually be given: the MP3 may not
-    /// travel with the Markdown. So it names the routes and lets the agent
-    /// pick — audio present means transcribe it; audio absent with a
-    /// "## Transcript" section present means write the report straight from
-    /// that section; neither means say so instead of inventing a meeting.
+    /// A marked turn's heading carries the mark's own start and end, the
+    /// operator's record of the handover; an unmarked run carries the span of
+    /// its own words. A mark with no recognised speech still gets its heading,
+    /// so the transcript loses none of the timeline the segments table held.
     ///
-    /// It goes <b>first</b>, straight after the title. It used to sit last
-    /// with a one-line pointer under the title, which kept the section 10
-    /// contract at the top of the file — but a pointer only works on a reader
-    /// that follows it, and an agent handed this document acts on what it
-    /// reads first. The contract itself is unchanged; it simply starts a few
-    /// dozen lines further down, under its own "## Speaker segments" heading.
-    ///
-    /// Written in English regardless of the meeting's own language — it
-    /// addresses the agent, not the room. The report it asks for follows the
-    /// meeting instead: verbatim in whatever was spoken, summarised in Korean
-    /// for a Korean transcript and in English plus a Korean section otherwise.
-    /// </summary>
-    private static void AppendAgentInstructions(StringBuilder sb, AudioPart part, int partCount,
-                                                bool hasTranscript, bool whole)
-    {
-        var split = partCount > 1 && !whole;
-
-        sb.Append("## Agent Instructions\n\n");
-        sb.Append("You are an AI agent, and this section is the task this file exists for —\n");
-        sb.Append("read it before the data below it.\n\n");
-        sb.Append("This file records **who held the floor and when**. Your job is to pair that\n");
-        sb.Append("with **what was said** and write one new file, `transcript.md`, beside this\n");
-        sb.Append("one.\n\n");
-
-        sb.Append("### Step 1 — pick your route\n\n");
-        sb.Append("Check what you were actually given, then follow the matching route. Do not\n");
-        sb.Append("ask for a file you were not handed.\n\n");
-
-        sb.Append("**Route A — you have the audio");
-        if (hasTranscript) sb.Append(" (preferred)");
-        sb.Append(".**\n");
-        sb.Append(split || whole
-            ? "The session's " + partCount + " MP3 files are present.\n"
-            : "The MP3 named in `audio_file` is present.\n");
-        sb.Append("Transcribe the audio yourself and align it to the speaker rows in\n");
-        sb.Append("\"## Speaker segments\" below, per Step 2.\n");
-        if (hasTranscript)
-        {
-            sb.Append("The `## Transcript` section below is machine recognition with no human\n");
-            sb.Append("review — use it as a first pass to check and correct against the audio,\n");
-            sb.Append("never as finished text.\n");
-        }
-        sb.Append('\n');
-
-        if (hasTranscript)
-        {
-            sb.Append("**Route B — you do not have the audio.** This file already carries a\n");
-            sb.Append("`## Transcript` section: speech recognised on the recording machine and\n");
-            sb.Append("already grouped under the speaker each passage was marked to. That is\n");
-            sb.Append("enough. Skip Step 2 entirely, take those blocks as your source text, and\n");
-            sb.Append("go straight to Step 3 — produce `transcript.md` and nothing else. Do not\n");
-            sb.Append("stop to ask for the MP3.\n\n");
-            sb.Append("Two things to carry through on this route: the recognised text was never\n");
-            sb.Append("checked against the audio by a person, so keep wording you cannot verify\n");
-            sb.Append("rather than \"improving\" it, and say once at the top of `transcript.md`\n");
-            sb.Append("that it was built from the embedded recognition rather than the\n");
-            sb.Append("recording. Keep it in the language it was spoken in.\n\n");
-        }
-        else
-        {
-            sb.Append("**Route B — you do not have the audio.** This file has no `## Transcript`\n");
-            sb.Append("section either, so nothing here records what was said: the speaker table\n");
-            sb.Append("below is timings only. Say that plainly and stop. Do not write a\n");
-            sb.Append("`transcript.md` from the speaker names and timings alone — a transcript\n");
-            sb.Append("of a meeting you cannot hear would be invention, not a transcript.\n\n");
-        }
-
-        // Once, and above Step 2 rather than below it: Route B is told to skip
-        // Step 2 entirely, so a caution parked underneath it reaches only half
-        // the readers. It used to be appended in both places, which printed it
-        // twice on every file that carried a transcript.
-        AppendRecognitionCautions(sb);
-
-        sb.Append("### Step 2 — align the speech to the speakers (Route A only)\n\n");
-        sb.Append("1. Transcribe the audio **in the language it was spoken in** — do not\n");
-        sb.Append("   translate as you go. Say at the top of `transcript.md` which language\n");
-        sb.Append("   that was.\n");
-        sb.Append("2. Align what you hear to the speaker rows below **by time**. A row's\n");
-        sb.Append("   `start` and `end` bound that speaker's turn, so speech inside that range\n");
-        sb.Append("   is theirs. Do not invent speaker changes the table does not show.\n");
-        sb.Append("3. Give a passage that straddles two rows to the row it overlaps most.\n");
-        sb.Append("   Where the table and your own read of the voices disagree, follow the\n");
-        sb.Append("   table — it is a person's live record, and it is the point of this file.\n");
-        sb.Append("4. Speech inside a `## Gaps` range has no marked speaker. File it under\n");
-        sb.Append("   \"Unmarked\" rather than guessing who was talking.\n\n");
-
-        sb.Append("### Step 3 — write `transcript.md`\n\n");
-        // The split rule belongs to both routes, not to Route A's alignment
-        // work: a session recorded in parts is still one meeting, and Route B
-        // skips Step 2 entirely.
-        if (split)
-        {
-            sb.Append("This session was recorded as ").Append(partCount)
-              .Append(" parts and this is part ").Append(part.Index).Append(".\n");
-            sb.Append("Whichever route you took, work from all ").Append(partCount)
-              .Append(" into a single `transcript.md`\n");
-            sb.Append("covering the whole session — not one per part. They already share one\n");
-            sb.Append("timebase, so the times line up across files with no adjustment.\n\n");
-        }
-        else if (whole)
-        {
-            sb.Append("The audio came as ").Append(partCount)
-              .Append(" MP3 files, but this document already covers the whole\n");
-            sb.Append("session. Write one `transcript.md` from it — do not produce one per\n");
-            sb.Append("audio file, and do not go looking for the per-part Markdown files: they\n");
-            sb.Append("hold the same marks, cut up.\n\n");
-        }
-        sb.Append("Write every timestamp in the same `HH:MM:SS.mmm` form and on the same\n");
-        sb.Append("timebase as this file, so the two can be read side by side.\n\n");
-
-        sb.Append("**Which language to write in.** If the transcript you are working from is\n");
-        sb.Append("in Korean, write sections 2 and 3 in Korean and **skip section 4** — it\n");
-        sb.Append("would only repeat them. Otherwise write 2 and 3 in English and add section\n");
-        sb.Append("4. Section 1 is verbatim either way, in whatever language was spoken.\n\n");
-
-        sb.Append("Then write these sections, in this order:\n\n");
-        sb.Append("1. `## Full Transcript` — the verbatim transcript in chronological order,\n");
-        sb.Append("   in the language it was spoken in, one block per speaker turn, each\n");
-        sb.Append("   headed with the same mark number, speaker id, title and time range this\n");
-        sb.Append("   file uses. This is the record of what was actually said: do not\n");
-        sb.Append("   summarise, condense or translate it. Removing pure filler (\"um\", false\n");
-        sb.Append("   starts) is the only editing allowed.\n");
-        sb.Append("2. `## Executive Summary` — the whole meeting in a few paragraphs: what it\n");
-        sb.Append("   was about, what was decided, what is still open, and every owner and\n");
-        sb.Append("   deadline that was named.\n");
-        sb.Append("3. `## Key Points by Speaker` — one subsection per speaker, giving that\n");
-        sb.Append("   person's main points, positions, commitments and open questions.\n");
-        sb.Append("4. `## 한국어 리포트` — **only when 2 and 3 are in English.** Sections 2\n");
-        sb.Append("   and 3 again in Korean, as `### 전체 회의 요약` and\n");
-        sb.Append("   `### 화자별 핵심 내용`. Translate the meaning rather than word for\n");
-        sb.Append("   word, and leave names, product names and figures as they were spoken.\n\n");
-
-        sb.Append("Ground every statement in your source. Where it is unclear, write\n");
-        sb.Append("`[inaudible HH:MM:SS.mmm]` instead of guessing, and never add a decision,\n");
-        sb.Append("number, owner or deadline that nobody said.\n\n");
-    }
-
-    /// <summary>
-    /// What machine recognition gets wrong in this room, and what to do about
-    /// it. Emitted <b>once</b>, above Step 2 rather than inside it: Route B is
-    /// told to skip Step 2 entirely, so a caution parked underneath it reaches
-    /// only half the readers. It was briefly appended in both places, which
-    /// printed the whole block twice on every file carrying a transcript.
-    ///
-    /// Both are reports from the operator rather than general caveats about
-    /// whisper, which is why they are stated as facts about this recording
-    /// and not as hedging. The abbreviation rule in particular is a
-    /// suppression rule, not a "be careful" — an expansion that fits the
-    /// letters but not the discussion reads as confident and specific, which
-    /// is exactly what makes it dangerous in a summary someone acts on.
-    /// </summary>
-    private static void AppendRecognitionCautions(StringBuilder sb)
-    {
-        sb.Append("### What the recogniser gets wrong here\n\n");
-
-        sb.Append("**Occasional words are simply wrong, and not wrong in a plausible way.**\n");
-        sb.Append("English recognition on this material now and then returns a word with no\n");
-        sb.Append("relation to the sentence around it — not a near-miss, something from a\n");
-        sb.Append("different subject entirely. Treat a word that breaks the sense of its own\n");
-        sb.Append("sentence as a recognition error rather than as something a person said. In\n");
-        sb.Append("the verbatim transcript keep it and mark it `[?]`; do not build any summary\n");
-        sb.Append("point, decision or action item on it.\n\n");
-
-        sb.Append("**Industry abbreviations are frequent — expand only the ones the context\n");
-        sb.Append("supports.** These meetings use a lot of short forms, and most have several\n");
-        sb.Append("possible expansions. Expand an abbreviation only where the surrounding\n");
-        sb.Append("discussion makes one reading clearly right, and write it as\n");
-        sb.Append("`ABC (expansion)` the first time so the reader can check you.\n\n");
-
-        sb.Append("Where no expansion fits the context, **leave the abbreviation exactly as\n");
-        sb.Append("recognised and keep it out of the summary and the key points entirely.**\n");
-        sb.Append("It still belongs in the verbatim transcript — that is the record of what\n");
-        sb.Append("was said. But a guessed expansion reads as confident and specific, which\n");
-        sb.Append("is precisely what makes a wrong one dangerous in a document someone acts\n");
-        sb.Append("on. Silence about a term you could not place is the correct outcome, and\n");
-        sb.Append("a short list of the abbreviations you left unresolved is more useful than\n");
-        sb.Append("any guess at them.\n\n");
-    }
-
-    /// <summary>
-    /// The recognised words, grouped under the speaker they were attributed
-    /// to. Additive to the section 10 contract rather than a change to it:
-    /// the segments table and the Gaps table above are untouched, so a reader
-    /// that only knows the original format loses nothing, and one that reads
-    /// this gets the transcript already split by speaker.
-    ///
-    /// Nothing is written at all when no speech was recognised, so a session
-    /// recorded without transcription produces exactly the file it used to.
+    /// Each recognised segment stays on its own line, as whisper returned it,
+    /// rather than being joined into one paragraph — the line breaks are where
+    /// the recogniser paused, and they are worth keeping for whoever reads it.
     /// </summary>
     private static void AppendTranscript(StringBuilder sb, RecordingSession session,
-                                         IReadOnlyList<Mark> marks, IReadOnlyList<TranscriptSegment> segments,
+                                         IReadOnlyList<Mark> marks, IReadOnlyList<TranscriptMapper.Block> blocks,
                                          IReadOnlyDictionary<long, int> numbers)
     {
-        var blocks = TranscriptMapper.Blocks(segments, marks);
-        if (blocks.Count == 0) return;
+        var spoken = new HashSet<Mark>(blocks.Where(b => b.Mark is not null).Select(b => b.Mark!),
+                                       ReferenceEqualityComparer.Instance);
 
-        sb.Append("\n## Transcript\n\n");
-        sb.Append("Recognised speech in chronological order, grouped by the speaker mark it\n");
-        sb.Append("falls in. Times are on the same timebase as the table above. Text under\n");
-        sb.Append("\"unmarked\" was spoken while no speaker was marked — transcribe it, but\n");
-        sb.Append("attribute it with care.\n\n");
+        // Blocks first, then the silent marks, so the stable sort keeps a
+        // block ahead of a silent mark that starts at the same instant.
+        var entries = blocks
+            .Select(b => (At: b.StartSeconds, Block: (TranscriptMapper.Block?)b, Mark: b.Mark))
+            .Concat(marks.Where(m => !spoken.Contains(m))
+                         .Select(m => (At: m.StartSeconds, Block: (TranscriptMapper.Block?)null, Mark: (Mark?)m)))
+            .OrderBy(e => e.At)
+            .ToList();
 
-        foreach (var block in blocks)
+        sb.Append("## Transcript\n\n");
+
+        foreach (var entry in entries)
         {
-            var text = block.Text;
-            if (text.Length == 0) continue;
-
             sb.Append("### ");
-            if (block.Mark is { } mark)
+            if (entry.Mark is { } mark)
             {
                 var speaker = session.SpeakerForSlot(mark.SpeakerSlot);
                 sb.Append(numbers.TryGetValue(mark.Id, out var number) ? number : 0)
                   .Append(" · ").Append(speaker?.Id ?? "S?")
-                  .Append(" · ").Append(speaker?.Name ?? "Unknown");
+                  .Append(" · ").Append(speaker?.Name ?? "Unknown")
+                  .Append(" — ").Append(Timestamp(mark.StartSeconds))
+                  .Append(" → ").Append(Timestamp(mark.EndSeconds));
             }
             else
             {
-                sb.Append("— · unmarked");
+                sb.Append("unmarked — ").Append(Timestamp(entry.Block!.StartSeconds))
+                  .Append(" → ").Append(Timestamp(entry.Block!.EndSeconds));
+            }
+            sb.Append("\n\n");
+
+            if (entry.Block is null)
+            {
+                sb.Append("_(no speech recognised)_\n\n");
+                continue;
             }
 
-            // A marked block's header is the mark's own start/end — the same
-            // field the table above prints — so the two sections agree by
-            // construction rather than by two independently-derived numbers
-            // that can drift apart. Whisper's segment boundaries follow its
-            // own decoding, not the speaker changes, so the *words'* actual
-            // audio span (block.StartSeconds/EndSeconds) can legitimately
-            // extend past the mark either way; that's still true and still
-            // the right span for the recognised text, it's just not what
-            // belongs in a header meant to say "this is mark N's turn."
-            // Unmarked blocks have no mark to match, so they keep the
-            // segment-derived span — the only honest source there.
-            var headerStart = block.Mark?.StartSeconds ?? block.StartSeconds;
-            var headerEnd = block.Mark?.EndSeconds ?? block.EndSeconds;
-            sb.Append(" — ").Append(Timestamp(headerStart))
-              .Append(" → ").Append(Timestamp(headerEnd)).Append("\n\n");
-            sb.Append(text).Append("\n\n");
+            foreach (var segment in entry.Block.Segments)
+            {
+                var line = segment.Text.Trim();
+                if (line.Length > 0) sb.Append(line).Append('\n');
+            }
+            sb.Append('\n');
         }
     }
 

@@ -19,7 +19,7 @@ audio and timestamps for your LLM.
 | 📝 | **On-device live transcript** — Whisper on NVIDIA CUDA, any Vulkan GPU (Intel Arc, AMD) or CPU | **PC 내 실시간 받아쓰기** — Whisper, NVIDIA CUDA·Vulkan GPU(Intel Arc, AMD)·CPU 지원 |
 | ✏️ | **Fix it as you go** — edit, strike out or join lines live, then review with find and replace all | **바로 고치는 자막** — 녹음 중 줄 수정·삭제·합치기, 끝나고 검색·일괄 치환 |
 | 📖 | **A dictionary that learns** — English and Korean lists with `heard => correct` rules, built from your own edits | **배우는 사전** — 영어·한국어 분리, `오인식 => 정답` 규칙, 내가 고친 단어로 자동 제안 |
-| 🤖 | **LLM-ready Markdown** — speaker segments, gaps, transcript and an agent brief for the report | **LLM용 Markdown** — 화자 구간·공백·자막·리포트 작성 지시문 포함 |
+| 🤖 | **LLM-ready Markdown** — speaker segments, gaps and the recognised transcript, nothing else | **LLM용 Markdown** — 화자 구간·공백·원본 자막만 담음 |
 | 🔒 | **Offline, one exe** — no install, no account, no network, and recording never stops | **오프라인 단일 exe** — 설치·계정·네트워크 불필요, 녹음은 절대 멈추지 않음 |
 
 One Windows PC sits in the meeting room, records the whole thing to a single
@@ -316,20 +316,22 @@ session inside the app only unlists it — VoxMark never deletes your audio.
    The dock flags its own suspects: marks under 2 seconds, and sub-0.3-second
    gaps between two different speakers. Recording never stops while you edit.
 4. **Stop** — writes the MP3 and the Markdown into the session folder shown
-   above. With transcription on, the Markdown gains a `## Transcript` section
-   after the tables, with the recognised words already grouped under the
-   speaker you marked:
+   above. With transcription on, the Markdown's body is a `## Transcript`
+   section in place of the tables, with the recognised words grouped under
+   the speaker you marked, one recognised line per line:
 
    ```markdown
    ### 7 · S2 · Jane Park — 00:12:04.100 → 00:12:41.800
-   The words spoken during that mark, as one paragraph.
+   The words spoken during that mark,
+   each recognised segment on its own line.
 
-   ### — · unmarked — 00:12:41.800 → 00:12:50.000
+   ### unmarked — 00:12:41.800 → 00:12:50.000
    Anything said while no speaker was marked shows up here instead.
    ```
 
-   The existing tables are untouched, so the file still reads exactly as it
-   did for anything that already consumed it.
+   Every mark keeps its heading even when nothing was recognised in it, so
+   the transcript carries the whole timeline and the segments and gaps tables
+   would only repeat it. Without transcription the file is those two tables.
 
 ### Marking on the beat
 
@@ -456,8 +458,8 @@ and what's implemented vs. deferred are in [`CLAUDE.md`](CLAUDE.md).
 All five screens in the design guide are built — library, setup, record,
 marks dock, export — along with the global hotkeys, the crash-recovery
 journal, presets and live mark repair. Speech recognition is an addition on
-top of the guide rather than something it asked for; it leaves the guide's
-output contract intact and adds a `## Transcript` section beside it.
+top of the guide rather than something it asked for; with it on, a
+`## Transcript` section replaces the guide's segments and gaps tables.
 
 Two things are deliberately left out, and both are judgement calls rather
 than gaps: **audition playback** in the marks dock (the guide only wants it
