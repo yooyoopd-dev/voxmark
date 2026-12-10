@@ -109,6 +109,20 @@ public static class AppPaths
         lock (Notes) Notes.Add("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + message);
     }
 
+    /// <summary>
+    /// Why a write into the app folder failed, in words the operator can act
+    /// on. Access denied on a folder the user owns is almost always Windows
+    /// Security's Controlled folder access, which protects Documents and
+    /// blocks any exe not on its allow list — and a newly downloaded
+    /// VoxMark.x.y.z.exe never is, since the list goes by full path.
+    /// </summary>
+    public static string WriteFailure(string path, Exception ex) =>
+        ex is UnauthorizedAccessException
+            ? "Windows refused to let VoxMark write " + path + ", so the change was not saved. " +
+              "If Controlled folder access is on, allow this exe in Windows Security → Virus & threat " +
+              "protection → Ransomware protection → Allow an app through Controlled folder access."
+            : "Could not save " + path + ": " + ex.Message;
+
     /// <summary>Documents\VoxMark\voxmark-crash.log — beside the exe is not always writable.</summary>
     public static string CrashLogPath => Path.Combine(Root, "voxmark-crash.log");
 
