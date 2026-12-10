@@ -200,7 +200,8 @@ Implemented, with the guide section each answers to:
   survive.
 - **Speech recognition (Full edition)** — beyond the guide: an opt-in
   on-device whisper pass, a nine-line live transcript strip under the
-  minimap, and a `## Transcript` section mapping the words onto the marks.
+  minimap, and a `## Transcript` section mapping the words onto the marks
+  (which then stands in for the segments and gaps tables — see below).
   Clicking a line in the strip opens it for editing: whisper is good but not
   right, and a name or a piece of jargon it mangles is obvious to the person
   in the room and unrecoverable to everyone downstream. The correction goes
@@ -624,109 +625,67 @@ worse than a slightly rougher chunk.
 
 ## Output contract (read section 10 before touching `MarkdownExporter`)
 
-The Markdown file is written for an LLM to consume, not a human — the
-design guide calls it "a contract, not a suggestion." Field order, the
-separate `## Gaps` table, and the `HH:MM:SS.mmm` timestamp format (offset
-from the start of `audio_file`, not wall-clock) are all load-bearing.
-Don't reshape this without re-reading section 10 and confirming — the
-guide itself flags the format as *its* proposal, not a settled requirement,
-so if it needs to change, that's a real decision, not a refactor.
+The Markdown file is the meeting's record. The design guide calls its format
+"a contract, not a suggestion": front-matter field order, the separate
+`## Gaps` table, and the `HH:MM:SS.mmm` timestamp format (offset from the
+start of `audio_file`, not wall-clock) are all load-bearing. Don't reshape
+this without re-reading section 10 and confirming — the guide itself flags
+the format as *its* proposal, not a settled requirement, so if it needs to
+change, that's a real decision, not a refactor.
 
-One deliberate departure from the guide's sample output: the Notes bullet
-reading "Mark starts are shifted N s earlier than the operator's key press"
-is **not** written any more — the user asked for it gone. It described how
-the marks were made rather than what they say, and the raw press time is
-still journalled per mark, so nothing became unrecoverable. Don't restore it
-from the design guide's sample.
+**The file carries the record and nothing else** — at the user's
+request, every piece of guidance aimed at a downstream reader is gone:
 
-The transcript is **additive to that contract, never a change to it**. The
-segments table and the `## Gaps` table are untouched; recognised speech goes
-into a new `## Transcript` section after them, and the two front-matter keys
-(`transcription`, `transcript_coverage`) are appended after the section 10
-keys rather than woven among them. A session recorded without transcription
-still produces byte-for-byte the file it always did apart from the standing
-agent brief below — that is the property to check first if you touch
-`MarkdownExporter`.
+- **No `## Agent Instructions`.** There used to be a standing brief for an
+  LLM — routes, alignment steps, a `transcript.md` layout, cautions about
+  recognition errors and abbreviations — placed first in every file. The
+  user wants the original transcript, not a prompt wrapped around it.
+  Don't bring it back from git history or the design guide.
+- **No explanatory prose.** No paragraph under the table headings, no
+  "transcribe these, but attribute with care", no Notes bullets restating
+  the timebase, the attribution rule or that overlap was *not* allowed.
+  `## Notes` holds only facts about this recording — pauses, recognition
+  that fell behind, auto-closed marks, overlap allowed, dropped buffers,
+  device fallbacks — and is left out when there are none.
+- **Each time is printed once.** The timebase is stated once, in the front
+  matter's `timebase:` key. A combined file lists `audio_files` and no longer
+  repeats it as `audio_file: N files` and `audio_parts: N`. And see below.
+
+**With a transcript, the transcript is the timeline.** A session with
+recognised speech gets a `## Transcript` section and **no** segments or gaps
+tables, because every mark appears in it anyway: one `### N · S1 · Name —
+start → end` heading per turn, carrying the mark's own times (the operator's
+handover, not whisper's segment span), the recognised segments under it one
+per line exactly as whisper returned them (trimmed, never joined into a
+paragraph), and `_(no speech recognised)_` under a mark nothing was heard
+in, so no mark is lost. Speech while no speaker was marked gets an
+`### unmarked — start → end` heading spanning its own words. A segment goes
+to the mark it overlaps most (`TranscriptMapper`); that is no longer stated
+in the file. A session with no transcript — every Lite export — keeps the
+`## Speaker segments` and `## Gaps` tables, which are then all it has to say.
+`transcription:` and `transcript_coverage:` are appended to the front matter
+only when there is a transcript.
 
 A split session also gets **one further Markdown covering the whole
 meeting**, `{base}_full.md`, written by `MarkdownExporter.BuildCombined`. The
 split is a property of the audio, not of the meeting: the marks, gaps and
 transcript already share one continuous timeline, so the combined document is
 exactly the unsplit one plus an `audio_files` list saying which MP3 holds
-which stretch. It is additive in the same sense the transcript is — the
-per-part files are still written, byte for byte as before, and `Build`'s
-`split` flag still means "this document is one part of several", which is why
-none of the per-part clipping runs for the combined file. The MP3s are *not*
-joined; that would mean re-encoding, and a single large file is usually what
-the split was avoiding. The suffix is `_full` rather than the bare stem
-because a session that rolled a file after an input change already has
-`{base}.mp3` as its part 1.
+which stretch. The per-part files are still written, and `Build`'s `split`
+flag still means "this document is one part of several", which is why none of
+the per-part clipping runs for the combined file. The MP3s are *not* joined;
+that would mean re-encoding, and a single large file is usually what the
+split was avoiding. The suffix is `_full` rather than the bare stem because a
+session that rolled a file after an input change already has `{base}.mp3` as
+its part 1.
 
 The roster front matter names each speaker with `title:` and `subtitle:`
 (`name:`/`role:` before v1.3.0). The app never reads its own Markdown back, so
 this only matters to whatever consumes the file downstream.
 
-`## Agent Instructions` is the one section every export carries, transcript
-or not: the standing brief for the LLM the file is handed to, asking for a
-`transcript.md` holding the verbatim per-speaker transcript, an executive
-summary and per-speaker key points. It exists so the operator does not retype
-that prompt after every meeting.
-
-**The report follows the meeting's language, the brief does not.** Section 1
-is verbatim in whatever was spoken and is never translated on the way in — the
-old "transcribe in English, translate if it was another language" order made a
-Korean transcript unreachable. Sections 2 and 3 are written in Korean when the
-transcript is Korean, and the `## 한국어 리포트` section is then **skipped**,
-because it would only repeat them; otherwise 2 and 3 are English and that
-fourth section is added. The branch is decided by the agent at read time, like
-every other branch in the brief — the exporter cannot know what language the
-words will come back in. It is written in English whatever language the meeting was in,
-because it addresses the agent rather than the room. Changing what it asks
-for changes what every downstream agent produces, so treat its wording as
-interface, not prose.
-
-It goes **first**, immediately after the `# Title` and before the data it is
-about; the section 10 tables follow it under a new `## Speaker segments`
-heading. It used to sit last with a one-line pointer under the title, which
-kept the contract at the top of the file — but a pointer only works on a
-reader that follows it, and an agent handed this document acts on what it
-reads first. Front matter, field order, the tables themselves and the
-separate `## Gaps` section are all unchanged; only their position in the
-document moved, and they gained a heading of their own so the table is not
-left floating under someone else's prose.
-
-`AppendRecognitionCautions` is emitted **once**, above Step 2 — Route B is
-told to skip Step 2 entirely, so a caution parked underneath it reaches only
-half the readers, and calling it from both places (which v1.2.8 did) printed
-the whole block twice on every file carrying a transcript.
-Both are reports from the operator about this material rather than general
-caveats about whisper, which is why they read as facts and not as hedging:
-English recognition here occasionally returns a word with **no relation to
-the sentence around it**, and these meetings are dense with **industry
-abbreviations** that mostly have several possible expansions. The
-abbreviation rule is a *suppression* rule, not a "be careful" — an expansion
-that fits the letters but not the discussion reads as confident and specific,
-which is exactly what makes it dangerous in a summary someone acts on, so an
-unresolvable abbreviation stays in the verbatim transcript and is kept out of
-the summary and key points entirely.
-
-The brief **branches at read time, not at export time**, because the export
-cannot know what the agent will be handed — the MP3 does not always travel
-with the Markdown. So it names routes and lets the agent pick: audio present
-means transcribe it; audio absent with a `## Transcript` section present
-means skip the alignment step and write the report straight from that
-section, saying in the output that it came from unreviewed recognition;
-audio absent with no transcript means say so and stop, because a transcript
-built from speaker names and timings alone is invention. `hasTranscript` is
-therefore the only thing the exporter decides — it picks which Route B the
-file gets — and the split-session rule lives in the write-up step so it
-reaches both routes rather than only the transcribing one.
-
-Attribution rule, stated in the output itself: a segment goes to the mark it
-overlaps most. Whisper's boundaries follow its own decoding rather than the
-speaker changes, so a segment can straddle a handover; splitting it would
-need per-word timings this pipeline does not produce reliably, and inventing
-a split point would fabricate attribution the operator never made.
+The guide's sample Notes bullet "Mark starts are shifted N s earlier than the
+operator's key press" is **not** written either — the user asked for it gone
+before the rest. The raw press time is still journalled per mark.
 
 ## Windows build & packaging
 
