@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using MeetingRecorder.Models;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -74,53 +73,6 @@ public sealed class TranscriptionService : IDisposable
     private const float SilencePeak = 0.001f;
 
     /// <summary>
-    /// A segment whose window whisper itself rated this likely to hold no
-    /// speech, and whose words it was this unsure of, is a hallucination far
-    /// more often than a quiet remark. Both thresholds have to agree before a
-    /// segment is dropped: confident words in a window rated as silence are
-    /// usually real — a short interjection after a pause.
-    /// </summary>
-    private const double NoSpeechProbabilityFloor = 0.75;
-
-    private const double HallucinationProbabilityCeiling = 0.5;
-
-    /// <summary>
-    /// The non-speech annotations whisper emits for silence and noise —
-    /// <c>[BLANK_AUDIO]</c>, <c>(music)</c>, <c>(웃음)</c>, <c>♪</c> and the
-    /// like. A line that is nothing but these carries no words for the
-    /// Markdown and is dropped; one with words around them is kept whole,
-    /// annotation included, because stripping it would be editing speech.
-    /// </summary>
-    private static readonly Regex NonSpeechOnly = new(
-        @"^(\s*(\[[^\]]*\]|\([^\)]*\)|（[^）]*）|\*[^\*]*\*|♪+|[\.\-–—…·,!?]+))*\s*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// A line identical to the one before it, starting within this many
-    /// seconds of it, is whisper stuck in a loop rather than somebody
-    /// repeating themselves. The loop is a known failure of the decoder —
-    /// worse on the turbo models and on short chunks — and what it looks like
-    /// to the operator is one sentence stamped out again every second or two.
-    /// </summary>
-    private const double RepeatWindowSeconds = 8.0;
-
-    /// <summary>
-    /// Letters in a line (punctuation and case aside) from which an immediate
-    /// repeat is dropped outright. Below it the line is an interjection —
-    /// "Yeah.", "Okay." — which people really do say twice, so one repeat is
-    /// let through and only the third in a row is treated as a loop.
-    /// </summary>
-    private const int SubstantialRepeatLength = 12;
-
-    /// <summary>
-    /// The shortest chunk a marked handover is allowed to produce. Below this
-    /// the decode degrades enough to lose the words the cut was made to place
-    /// correctly, so a handover this close to the last one is left to fall
-    /// inside the chunk and be resolved by overlap as before.
-    /// </summary>
-    private const double MinBoundaryChunkSeconds = 2.5;
-
-    /// <summary>
     /// How far behind the transcriber may fall before it starts dropping
     /// audio. Two minutes at 44.1 kHz mono float is about 21 MB — cheap
     /// enough to absorb a slow patch, small enough that it cannot grow into
@@ -170,14 +122,11 @@ public sealed class TranscriptionService : IDisposable
     /// <summary>How much audio the chunk being decoded really holds; whisper pads the rest of its window.</summary>
     private double _chunkDurationSeconds;
 
-    /// <summary>The last line let through, reduced to its letters, for the repeat guard. Worker thread only.</summary>
-    private string _lastLineKey = "";
-
-    private double _lastLineEndSeconds;
-    private int _repeatRun;
-
     /// <summary>The operator's corrections for this meeting's language, compiled once in <see cref="Begin"/>.</summary>
     private TranscriptDictionary.Rules? _corrections;
+
+    /// <summary>The filters every recognised line passes through. Replaced in <see cref="Begin"/> once the corrections are known.</summary>
+    private SegmentGate _gate = new();
     private volatile bool _stopping;
     private volatile bool _faulted;
 
@@ -216,13 +165,13 @@ public sealed class TranscriptionService : IDisposable
     public double SkippedSilentSeconds { get; private set; }
 
     /// <summary>Recognised lines withheld as non-speech annotations or likely hallucinations.</summary>
-    public int SuppressedSegments { get; private set; }
+    public int SuppressedSegments => _gate.Suppressed;
 
-    /// <summary>Recognised lines withheld because they repeated the line before them. See <see cref="RepeatWindowSeconds"/>.</summary>
-    public int RepeatedSegments { get; private set; }
+    /// <summary>Recognised lines withheld because they repeated the line before them. See <see cref="SegmentGate.RepeatWindowSeconds"/>.</summary>
+    public int RepeatedSegments => _gate.Repeated;
 
     /// <summary>Places a dictionary correction rewrote recognised text. Proof on the strip that the rules are firing.</summary>
-    public int DictionaryFixes { get; private set; }
+    public int DictionaryFixes => _gate.DictionaryFixes;
 
     /// <summary>True once the worker is running and accepting audio.</summary>
     public bool IsRunning => _worker is not null && !_faulted;
@@ -315,35 +264,6 @@ public sealed class TranscriptionService : IDisposable
             _minChunkSeconds = onGpu ? GpuMinChunkSeconds : CpuMinChunkSeconds;
             _maxChunkSeconds = onGpu ? GpuMaxChunkSeconds : CpuMaxChunkSeconds;
 
-            var builder = _factory.CreateBuilder()
-                // Leave one core for the recorder and the UI; whisper will
-                // happily saturate everything otherwise.
-                .WithThreads(Math.Max(1, Environment.ProcessorCount - 2))
-                // The pool hands back rented strings that must be returned,
-                // and these strings outlive the callback — they go into the
-                // journal and the UI.
-                .WithoutStringPool()
-                // Per-token probabilities, so a segment carries whisper's own
-                // confidence into the journal and the hallucination filter
-                // has something to read. Cheap: a softmax the decoder has
-                // already computed.
-                .WithProbabilities()
-                // Each chunk is decoded on its own, without the text of the
-                // one before it as context. Carrying context is what lets a
-                // repeated or invented sentence feed itself into the next
-                // chunk and the one after; the vocabulary prompt below is
-                // still applied to every chunk, so what is given up is only
-                // the previous chunk's wording, which a chunk cut at a pause
-                // or a handover seldom needs.
-                .WithNoContext()
-                .WithSegmentEventHandler(OnSegment);
-
-            builder = string.Equals(_options.TranscriptionLanguage, "auto", StringComparison.OrdinalIgnoreCase)
-                ? builder.WithLanguageDetection()
-                : builder.WithLanguage(string.IsNullOrWhiteSpace(_options.TranscriptionLanguage)
-                    ? "en"
-                    : _options.TranscriptionLanguage);
-
             // The vocabulary becomes whisper's initial prompt: text the
             // decoder is told it has "already heard", which biases every
             // chunk towards those spellings. It is the one lever that fixes a
@@ -357,10 +277,11 @@ public sealed class TranscriptionService : IDisposable
             var language = _options.TranscriptionLanguage;
             var corrections = TranscriptDictionary.Parse(TranscriptDictionary.CorrectionsFor(tuning, language));
             _corrections = TranscriptDictionary.Compile(corrections);
+            var rules = _corrections;
+            _gate = new SegmentGate(text => (TranscriptDictionary.Apply(text, rules, out var fixes), fixes));
 
             var prompt = BuildPrompt(TranscriptDictionary.VocabularyFor(tuning, language) + "\n" +
                                      string.Join("\n", corrections.Select(c => c.Correct)));
-            if (prompt.Length > 0) builder = builder.WithPrompt(prompt);
 
             // Beam search finds the better transcript — OpenAI's own default
             // is a beam of five — at about twice the decode cost. Auto spends
@@ -372,13 +293,9 @@ public sealed class TranscriptionService : IDisposable
                 "fast" => false,
                 _ => onGpu,
             };
-            // The strategy builders come back typed as the interface in
-            // 1.8.1; the beam size lives on the concrete class.
-            builder = beam
-                ? ((BeamSearchSamplingStrategyBuilder)builder.WithBeamSearchSamplingStrategy()).WithBeamSize(5).ParentBuilder
-                : builder.WithGreedySamplingStrategy().ParentBuilder;
-
-            _processor = builder.Build();
+            _processor = ConfigureBuilder(_factory.CreateBuilder(), _options.TranscriptionLanguage, prompt, beam)
+                .WithSegmentEventHandler(OnSegment)
+                .Build();
 
             Description = WhisperRuntime.ShortModelName(model.Name) + " / " +
                           (_options.TranscriptionLanguage.Length > 0 ? _options.TranscriptionLanguage : "en") + " / " +
@@ -409,6 +326,49 @@ public sealed class TranscriptionService : IDisposable
         {
             return Fault("Speech recognition could not start: " + ex.Message);
         }
+    }
+
+    /// <summary>
+    /// The decoder settings every pass shares: threads, probabilities, no
+    /// context between chunks, the language, the vocabulary prompt and the
+    /// sampling strategy. The caller adds its own segment handler and builds.
+    /// </summary>
+    internal static WhisperProcessorBuilder ConfigureBuilder(WhisperProcessorBuilder builder, string? language,
+                                                            string prompt, bool beam)
+    {
+        builder = builder
+            // Leave one core for the recorder and the UI; whisper will
+            // happily saturate everything otherwise.
+            .WithThreads(Math.Max(1, Environment.ProcessorCount - 2))
+            // The pool hands back rented strings that must be returned,
+            // and these strings outlive the callback — they go into the
+            // journal and the UI.
+            .WithoutStringPool()
+            // Per-token probabilities, so a segment carries whisper's own
+            // confidence into the journal and the hallucination filter
+            // has something to read. Cheap: a softmax the decoder has
+            // already computed.
+            .WithProbabilities()
+            // Each chunk is decoded on its own, without the text of the
+            // one before it as context. Carrying context is what lets a
+            // repeated or invented sentence feed itself into the next
+            // chunk and the one after; the vocabulary prompt is still
+            // applied to every chunk, so what is given up is only the
+            // previous chunk's wording, which a chunk cut at a pause or a
+            // handover seldom needs.
+            .WithNoContext();
+
+        builder = string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
+            ? builder.WithLanguageDetection()
+            : builder.WithLanguage(string.IsNullOrWhiteSpace(language) ? "en" : language);
+
+        if (prompt.Length > 0) builder = builder.WithPrompt(prompt);
+
+        // The strategy builders come back typed as the interface in 1.8.1;
+        // the beam size lives on the concrete class.
+        return beam
+            ? ((BeamSearchSamplingStrategyBuilder)builder.WithBeamSearchSamplingStrategy()).WithBeamSize(5).ParentBuilder
+            : builder.WithGreedySamplingStrategy().ParentBuilder;
     }
 
     /// <summary>
@@ -670,7 +630,8 @@ public sealed class TranscriptionService : IDisposable
             // amount of extra audio, so it also decides when there is
             // "enough": waiting out the full six seconds would sail straight
             // past a boundary sitting three seconds in.
-            var boundary = NextBoundary(chunkStartSeconds);
+            var boundary = ChunkPlanner.NextBoundary(_boundaries, chunkStartSeconds, _pendingSamples,
+                                                    _sourceSampleRate, _maxChunkSeconds);
             if (!_stopping && boundary is null && _pendingSamples < minimum) return null;
 
             var window = Math.Min(_pendingSamples, (int)(_maxChunkSeconds * _sourceSampleRate));
@@ -691,7 +652,7 @@ public sealed class TranscriptionService : IDisposable
             {
                 // No handover in reach: cut in a pause rather than mid-word.
                 // A chunk boundary through a word costs both halves.
-                take = QuietestCut(chunk, minimum);
+                take = ChunkPlanner.QuietestCut(chunk, minimum, _sourceSampleRate);
             }
 
             if (take <= 0) return null;
@@ -711,33 +672,6 @@ public sealed class TranscriptionService : IDisposable
         if (_pending.Count == 0) return _lastChunkEndSeconds;
         var head = _pending.Peek();
         return head.FileTimeSeconds + _headOffset / (double)_sourceSampleRate;
-    }
-
-    /// <summary>
-    /// The first marked handover that falls inside the pending audio, as a
-    /// sample count from the chunk's start — or null when none is in reach.
-    /// Boundaries already behind the head are dropped: a mark made while the
-    /// backlog was being trimmed has nothing left to cut.
-    ///
-    /// A boundary closer to the head than <see cref="MinBoundaryChunkSeconds"/>
-    /// is dropped rather than obeyed — a chunk of a few hundred milliseconds
-    /// decodes badly enough to lose the very words the cut was made to place
-    /// correctly, and it can never come back into range. A usable one is left
-    /// in the list: only an actual cut consumes it.
-    /// </summary>
-    private int? NextBoundary(double chunkStartSeconds)
-    {
-        while (_boundaries.Count > 0 && _boundaries[0] < chunkStartSeconds + MinBoundaryChunkSeconds)
-        {
-            _boundaries.RemoveAt(0);
-        }
-
-        if (_boundaries.Count == 0) return null;
-
-        var offset = (int)((_boundaries[0] - chunkStartSeconds) * _sourceSampleRate);
-        if (offset > _pendingSamples || offset > (int)(_maxChunkSeconds * _sourceSampleRate)) return null;
-
-        return offset;
     }
 
     /// <summary>Copy the first <paramref name="count"/> pending samples without consuming them.</summary>
@@ -787,37 +721,6 @@ public sealed class TranscriptionService : IDisposable
         _lastChunkEndSeconds = _pending.Count > 0
             ? PendingStartSeconds()
             : startedAt + consumed / (double)_sourceSampleRate;
-    }
-
-    /// <summary>
-    /// The end of the quietest 200 ms window in the last 40 % of the chunk —
-    /// the most likely pause, and therefore the least damaging place to cut.
-    /// Falls back to the whole chunk when nothing is quieter than anything
-    /// else, which is what continuous speech looks like.
-    /// </summary>
-    private int QuietestCut(float[] chunk, int minimum)
-    {
-        var probe = Math.Max(1, (int)(0.2 * _sourceSampleRate));
-        var from = Math.Max(minimum, (int)(chunk.Length * 0.6));
-        if (chunk.Length - from <= probe) return chunk.Length;
-
-        var bestEnergy = double.MaxValue;
-        var bestEnd = chunk.Length;
-
-        // Step by a quarter of the probe rather than by sample: 4x resolution
-        // on the cut point is far more than the decoder can tell apart, and
-        // this runs on every chunk.
-        for (var start = from; start + probe <= chunk.Length; start += Math.Max(1, probe / 4))
-        {
-            double energy = 0;
-            for (var i = start; i < start + probe; i++) energy += chunk[i] * (double)chunk[i];
-
-            if (energy >= bestEnergy) continue;
-            bestEnergy = energy;
-            bestEnd = start + probe;
-        }
-
-        return bestEnd;
     }
 
     private void Transcribe(float[] chunk, double chunkStartSeconds)
@@ -937,76 +840,11 @@ public sealed class TranscriptionService : IDisposable
 
     private void HandleSegment(SegmentData data)
     {
-        var text = data.Text is { } raw ? raw.Trim() : "";
-        if (text.Length == 0) return;
-
-        var start = data.Start.TotalSeconds;
-        var end = data.End.TotalSeconds;
-
-        // Three kinds of line the recogniser produces that nobody said. The
-        // annotation-only line is certain; the low-confidence line in a
-        // window whisper itself rated as probably silent is the shape its
-        // hallucinations take; and a line that starts after the chunk's audio
-        // has ended was decoded from the silence whisper pads its 30 s window
-        // with — there is no sound there for it to be a transcript of.
-        // None is hidden: the count is on the strip, like dropped audio is.
-        if (NonSpeechOnly.IsMatch(text) ||
-            start >= _chunkDurationSeconds ||
-            (data.NoSpeechProbability >= NoSpeechProbabilityFloor &&
-             data.Probability < HallucinationProbabilityCeiling))
+        if (_gate.Admit(data.Text, data.Start.TotalSeconds, data.End.TotalSeconds, data.NoSpeechProbability,
+                        data.Probability, _chunkStartSeconds, _chunkDurationSeconds) is { } segment)
         {
-            SuppressedSegments++;
-            return;
+            SegmentRecognised?.Invoke(segment);
         }
-
-        end = Math.Min(end, _chunkDurationSeconds);
-
-        var startSeconds = _chunkStartSeconds + start;
-        var endSeconds = _chunkStartSeconds + end;
-
-        // The decoder's loop: the same sentence again, a second or two on.
-        var key = LineKey(text);
-        if (key.Length > 0 && key == _lastLineKey && startSeconds - _lastLineEndSeconds < RepeatWindowSeconds)
-        {
-            _repeatRun++;
-            _lastLineEndSeconds = Math.Max(_lastLineEndSeconds, endSeconds);
-            if (key.Length >= SubstantialRepeatLength || _repeatRun >= 2)
-            {
-                RepeatedSegments++;
-                return;
-            }
-        }
-        else
-        {
-            _lastLineKey = key;
-            _lastLineEndSeconds = endSeconds;
-            _repeatRun = 0;
-        }
-
-        // The operator's corrections, last: the rules are written against
-        // what whisper produces, and the journal and the strip should both
-        // show the corrected line.
-        text = TranscriptDictionary.Apply(text, _corrections, out var fixes);
-        DictionaryFixes += fixes;
-
-        SegmentRecognised?.Invoke(new TranscriptSegment
-        {
-            StartSeconds = startSeconds,
-            EndSeconds = endSeconds,
-            Text = text,
-            Probability = data.Probability,
-        });
-    }
-
-    /// <summary>A line reduced to lower-case letters and digits, so punctuation and capitals do not hide a repeat.</summary>
-    private static string LineKey(string text)
-    {
-        var key = new System.Text.StringBuilder(text.Length);
-        foreach (var c in text)
-        {
-            if (char.IsLetterOrDigit(c)) key.Append(char.ToLowerInvariant(c));
-        }
-        return key.ToString();
     }
 
     /// <summary>

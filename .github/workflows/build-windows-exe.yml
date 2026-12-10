@@ -62,6 +62,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      # Pure logic only (chunk planning, segment filters); seconds, and it
+      # fails before either publish spends time.
+      - name: Unit tests
+        run: dotnet test tests/MeetingRecorder.Tests/MeetingRecorder.Tests.csproj -c Release
+
       # Two editions from the same tree — see CLAUDE.md "Editions". Lite is
       # built first and is the cheap one: if a change broke the build itself
       # rather than the speech-recognition packaging, it fails here in a

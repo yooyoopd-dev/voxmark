@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- The app is a self-contained WPF exe, which a test project cannot
+       reference. The pure-logic files are compiled in directly instead; any
+       file linked here must stay free of WPF and Whisper.net types. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\MeetingRecorder\Services\ChunkPlanner.cs" Link="Linked\ChunkPlanner.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Services\SegmentGate.cs" Link="Linked\SegmentGate.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Models\TranscriptSegment.cs" Link="Linked\TranscriptSegment.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>
