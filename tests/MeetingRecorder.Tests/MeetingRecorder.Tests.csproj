@@ -14,6 +14,12 @@
     <Compile Include="..\..\src\MeetingRecorder\Services\ChunkPlanner.cs" Link="Linked\ChunkPlanner.cs" />
     <Compile Include="..\..\src\MeetingRecorder\Services\SegmentGate.cs" Link="Linked\SegmentGate.cs" />
     <Compile Include="..\..\src\MeetingRecorder\Services\WerScorer.cs" Link="Linked\WerScorer.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Services\MarkingEngine.cs" Link="Linked\MarkingEngine.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Services\IMarkJournal.cs" Link="Linked\IMarkJournal.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Models\Mark.cs" Link="Linked\Mark.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Models\OpenMark.cs" Link="Linked\OpenMark.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Models\Gap.cs" Link="Linked\Gap.cs" />
+    <Compile Include="..\..\src\MeetingRecorder\Models\SessionOptions.cs" Link="Linked\SessionOptions.cs" />
     <Compile Include="..\..\src\MeetingRecorder\Models\TranscriptSegment.cs" Link="Linked\TranscriptSegment.cs" />
   </ItemGroup>
 

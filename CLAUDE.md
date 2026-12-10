@@ -188,6 +188,13 @@ Implemented, with the guide section each answers to:
   (1.2 s) had every handover arm the repair, so the next tap deleted the mark
   just made, swallowed the other speaker's turn and reopened the older one —
   the timeline appeared to jump backwards.
+- **Mouse corrections (#35-A)** — right-click a tile to give the current
+  turn (the open mark, or the newest closed one) to that speaker
+  (`MarkingEngine.ReassignLatest`). For a missed handover, click the waveform
+  or minimap where it happened, then right-click the speaker:
+  `ReassignFrom` splits the mark there and reassigns the rest, or closes the
+  open mark there and opens the new speaker from that point. One undo step,
+  and the dock's undo notice. Adds no height.
 - **09 keyboard** — 1–9/0 and Shift+1…6, Space, Ctrl+Z/Ctrl+Y (unlimited,
   snapshot-based), Ctrl+P, Ctrl+E, Ctrl+N, ↑↓/Enter/Tab/←→, Esc; plus
   **Alt+1…0 / Alt+Shift+1…6 global hotkeys** with the 2-second, focus-free

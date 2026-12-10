@@ -359,6 +359,76 @@ public sealed class MarkingEngine
         return true;
     }
 
+    /// <summary>
+    /// #35-A, wrong speaker: give the current turn to <paramref name="toSlot"/> —
+    /// the open mark if there is one, otherwise the newest closed mark.
+    /// </summary>
+    public bool ReassignLatest(int toSlot)
+    {
+        if (_open.Count == 1) return ReassignOpen(_open[0].SpeakerSlot, toSlot);
+        if (_open.Count > 1)
+        {
+            Announce("Two marks are open — reassign from the dock");
+            return false;
+        }
+        return _marks.OrderByDescending(m => m.EndSeconds).FirstOrDefault() is { } last && Reassign(last.Id, toSlot);
+    }
+
+    /// <summary>
+    /// #35-A, missed handover: from <paramref name="at"/> on, the turn belongs to
+    /// <paramref name="toSlot"/>. A closed mark is split there and its later half
+    /// reassigned; an open mark is closed there and <paramref name="toSlot"/>
+    /// opened from that point. One undo step either way.
+    /// </summary>
+    public bool ReassignFrom(double at, int toSlot)
+    {
+        var before = Capture();
+
+        var open = _open.FirstOrDefault(o => o.StartSeconds < at);
+        if (open is not null && _open.Count == 1)
+        {
+            if (open.SpeakerSlot == toSlot) return false;
+            if (at - open.StartSeconds <= MinimumMarkSeconds)
+            {
+                open.SpeakerSlot = toSlot;
+            }
+            else
+            {
+                Close(open, at, armReopen: false);
+                _open.Add(new OpenMark { SpeakerSlot = toSlot, StartSeconds = at, RawPressSeconds = at });
+            }
+            Commit(before);
+            return true;
+        }
+
+        var mark = _marks.FirstOrDefault(m => at >= m.StartSeconds && at < m.EndSeconds);
+        if (mark is null)
+        {
+            Announce("Nobody was marked at that point — pick a spot inside a turn");
+            return false;
+        }
+        if (mark.SpeakerSlot == toSlot) return false;
+
+        if (at - mark.StartSeconds <= MinimumMarkSeconds || mark.EndSeconds - at <= MinimumMarkSeconds)
+        {
+            mark.SpeakerSlot = toSlot;
+        }
+        else
+        {
+            _marks.Add(new Mark
+            {
+                Id = _nextId++,
+                SpeakerSlot = toSlot,
+                StartSeconds = at,
+                EndSeconds = mark.EndSeconds,
+                RawPressSeconds = at,
+            });
+            mark.EndSeconds = at;
+        }
+        Commit(before);
+        return true;
+    }
+
     public bool NudgeStart(long id, double delta) =>
         ById(id) is { } m && SetBounds(id, m.StartSeconds + delta, m.EndSeconds);
 

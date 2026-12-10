@@ -237,6 +237,13 @@ public sealed class SpeakerTile : Border
         if (speaker.IsAbsent) Opacity = 0.45;
 
         MouseLeftButtonUp += (_, _) => Tapped?.Invoke(_speaker.SlotIndex);
+        MouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            ReassignRequested?.Invoke(_speaker.SlotIndex);
+        };
+        ToolTip = "Click: mark · Right-click: give the current turn to " + speaker.Name +
+                  " (or, after clicking the waveform, the turn from that point)";
         MouseEnter += (_, _) =>
         {
             if (!_isOpen) BorderBrush = Palette.AccentEdgeBrush;
@@ -250,6 +257,9 @@ public sealed class SpeakerTile : Border
     }
 
     public event Action<int>? Tapped;
+
+    /// <summary>Right-click: correct who the turn belongs to (#35-A).</summary>
+    public event Action<int>? ReassignRequested;
 
     /// <summary>The ✎ icon: rename this speaker without marking them.</summary>
     public event Action<int>? EditRequested;
