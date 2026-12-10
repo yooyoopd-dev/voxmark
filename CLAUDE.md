@@ -254,6 +254,27 @@ Implemented, with the guide section each answers to:
 - **Shared or multi-machine libraries**, calendar/Teams integration,
   diarisation, audio editing — all out of scope per section 11.
 
+**Planned, not built yet** — agreed with the user and tracked as issues;
+[`docs/recognition-accuracy-plan.md`](docs/recognition-accuracy-plan.md)
+holds the reasoning. Nothing below describes the current code; update this
+list and the sections it touches as each issue lands.
+
+- **#27 Stop-path crash safety** — guard the whisper segment callback (an
+  exception inside a native callback kills the process unlogged), stop
+  writing to a disposed `TranscriptStore`, and write a `{base}_autosave.md`
+  every minute while recording.
+- **#28–#29 Two recognition modes** — Standard (today's multilingual
+  pipeline, also the only one for Korean) and English accuracy
+  (`distil-large-v3.5`, `en` fixed, live chunks 6–24 s), chosen per English
+  meeting with Settings as the default.
+- **#30, #31, #33 Post-recording final pass** — re-transcribe the MP3 with
+  24–28 s chunks cut at every mark boundary into `transcript.final.jsonl`,
+  then replace the Markdown; at most 30 minutes per hour of audio. Live
+  corrections are offered as dictionary rules first; the live journal is
+  kept. A WER/CER scorer drives the settings.
+- **#32 Test matrix** — run on the user's laptop; its results set the
+  defaults, including whether 24 s live chunks stay.
+
 ## Speech recognition
 
 An addition on top of the design guide, not something it asked for. It is
@@ -751,5 +772,11 @@ the packaging requirement is met, since it can't be verified locally here.
 - Default branch: `main`. Feature work happens on branches, opened as PRs
   into `main` — see the repo's CI checks before merging.
 - Keep commits scoped to one logical change with a clear message.
+- **Work is tracked in GitHub issues.** Every bug report and improvement
+  request gets an issue (labels `bug`, `enhancement`, `refactor`, `task`)
+  before work starts; something found out of scope during a task becomes
+  its own issue rather than a quiet extra change. A PR names what it closes
+  with `Closes #N` in its body so merging closes the issue, and release
+  notes list the issues a release closed.
 - Don't commit recordings, session output, or `bin/`/`obj/`/`publish/` —
   see `.gitignore`.
