@@ -78,7 +78,7 @@ public sealed class SetupWindow : ShellWindow
         // reached at all.
         MinHeight = Math.Min(760, SystemParameters.WorkArea.Height);
 
-        _title = Field(plan?.Title ?? "Weekly Product Review", 15);
+        _title = Field(plan?.Title ?? "Meeting", 15);
         _room = Field(plan?.Room ?? "", 14);
         _dateTime = Field((plan?.ScheduledAt ?? DateTimeOffset.Now).ToString("yyyy-MM-dd HH:mm"), 14);
         _dateTime.FontFamily = Ui.MonoFont;
