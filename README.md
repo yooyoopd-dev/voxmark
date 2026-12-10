@@ -108,6 +108,21 @@ access and copy the file across.
 The `.en` models are English-only and noticeably better at English than the
 multilingual ones of the same size.
 
+**English meetings on an NVIDIA GPU — distil-large-v3.5.** For English, the
+recommended model is `distil-large-v3.5`, from Hugging Face's
+[`distil-whisper/distil-large-v3.5-ggml`](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml)
+repository. Get it from the
+[direct download](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin)
+(`ggml-model.bin`, f16, ~1.5 GB). After it downloads, rename it to
+`ggml-distil-large-v3.5.bin` so you can tell it apart from other models.
+
+- The original page,
+  [`distil-whisper/distil-large-v3.5`](https://huggingface.co/distil-whisper/distil-large-v3.5),
+  holds the PyTorch weights, which VoxMark cannot load. Use the `-ggml` repository.
+- The model is English-only. Do not use it for Korean or Auto-detect meetings.
+  Until the English recognition mode ships (#29), set the meeting language to
+  English by hand.
+
 **2. Drop it in.** Put the `.bin` in `Documents\VoxMark\Models\` and VoxMark
 finds it by itself. (Or use **Browse** on the setup screen to point at it
 anywhere.)
@@ -469,11 +484,38 @@ Mono** (shipping font files fights the one-small-exe requirement, so the app
 substitutes Segoe UI Variable and Cascadia Mono). See "Scope of this build"
 in [`CLAUDE.md`](CLAUDE.md) for the full list and the reasoning.
 
+## Coming next
+
+None of the following is built yet. The plan is in
+[`docs/recognition-accuracy-plan.md`](docs/recognition-accuracy-plan.md),
+and each item is tracked as a GitHub issue.
+
+- **v1.4.6 — crash safety on stop (#27).** A slow PC could crash while
+  stopping a long recording and lose the session. This release:
+  - Guards the whisper callback.
+  - Stops writes to a transcript file that has already been closed.
+  - Writes a readable `{base}_autosave.md` every minute while recording.
+- **v1.5.0 — two recognition modes (#28, #29).**
+  - **Standard** is today's multilingual pipeline, and the only mode for Korean.
+  - **English accuracy** is for English meetings. It uses `distil-large-v3.5`
+    (see above), fixes the language to `en`, and cuts live chunks of 6–24 s.
+  - You choose the mode per meeting on Setup, and set the default in Settings.
+- **v1.5.0 — final pass after recording (#30, #33).** Once the meeting ends,
+  the whole MP3 is transcribed again with longer chunks (24–28 s) cut at the
+  speaker marks, and the result replaces the Markdown. This takes at most
+  30 minutes per hour of audio. The live transcript is kept, and corrections
+  you made live are offered as dictionary rules first.
+- **v1.5.0 — accuracy scorer (#31).** If a session folder has a
+  `reference.txt`, a test run scores the transcript as WER for English or CER
+  for Korean. The settings are chosen from those numbers (#32).
+
 ## For Whisper Model & CUDA 12 Runtime
 
 https://huggingface.co/ggerganov/whisper.cpp/tree/main
 
 Galaxy Book 4 Ultra (CUDA RTX 4050): ggml-large-v3-turbo-q8_0.bin
+
+English meetings on CUDA: ggml-distil-large-v3.5.bin — https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin
 
 Galaxy Book (Non-CUDA): ggml-small-q5_1.bin (English only: ggml-small.en-q5_1.bin)
 
