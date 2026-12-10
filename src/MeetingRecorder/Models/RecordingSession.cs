@@ -88,7 +88,16 @@ public sealed class RecordingSession
     [JsonIgnore] public string MarkdownPath => Path.Combine(SessionFolder, Path.ChangeExtension(AudioFileName, ".md"));
     [JsonIgnore] public string SessionJsonPath => Path.Combine(SessionFolder, "session.json");
     [JsonIgnore] public string JournalPath => Path.Combine(SessionFolder, "marks.jsonl");
-    [JsonIgnore] public string TranscriptPath => Path.Combine(SessionFolder, "transcript.jsonl");
+    /// <summary>
+    /// The journal in use: the final pass's once it has completed (#30), the
+    /// live one otherwise. The live journal is never touched by the pass, and
+    /// review edits go to whichever this returns.
+    /// </summary>
+    [JsonIgnore] public string TranscriptPath =>
+        Services.TranscriptStore.IsComplete(FinalTranscriptPath) ? FinalTranscriptPath : LiveTranscriptPath;
+
+    [JsonIgnore] public string LiveTranscriptPath => Path.Combine(SessionFolder, "transcript.jsonl");
+    [JsonIgnore] public string FinalTranscriptPath => Path.Combine(SessionFolder, "transcript.final.jsonl");
 
     /// <summary>The Markdown rewritten every minute while recording; deleted once the export has written the real one.</summary>
     [JsonIgnore] public string AutosavePath => Path.Combine(SessionFolder, CombinedStem() + "_autosave.md");

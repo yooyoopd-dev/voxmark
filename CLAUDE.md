@@ -88,8 +88,8 @@ interaction rule.
     `BuildProfile` (which edition this exe is), `AppSettingsStore` (the
     app-wide settings, in `%LocalAppData%` — see "Settings vs. Setup").
     Speech recognition adds `WhisperRuntime` (finds the natives and the model
-    file) and `TranscriptionService` (the pipeline) — **the only two files
-    that name a Whisper.net type, and the only two Lite removes from
+    file) and `TranscriptionService` (the pipeline) — **the only files
+    that name a Whisper.net type, with `FinalTranscriber`, and the only three Lite removes from
     compilation**; plus `TranscriptStore` (`transcript.jsonl`, fsync per
     segment), `TranscriptMapper` (segment → mark attribution) and
     `TranscriptionSettingsStore`, all of which build into both editions so
@@ -263,11 +263,8 @@ list and the sections it touches as each issue lands.
   exception inside a native callback kills the process unlogged), stop
   writing to a disposed `TranscriptStore`, and write a `{base}_autosave.md`
   every minute while recording.
-- **#30, #31, #33 Post-recording final pass** — re-transcribe the MP3 with
-  24–28 s chunks cut at every mark boundary into `transcript.final.jsonl`,
-  then replace the Markdown; at most 30 minutes per hour of audio. Live
-  corrections are offered as dictionary rules first; the live journal is
-  kept. A WER/CER scorer drives the settings.
+- **#33 Post-recording flow** — finishing the export screen around the
+  final pass below; live corrections offered as dictionary rules first.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
 
@@ -498,6 +495,24 @@ anything but an English meeting with an English model set runs Standard, and
 the strip says why. The mode used is in `transcription:` (`… / english mode`
 or `… / standard`). `FinalPass` is stored for #30 and does nothing yet.
 
+### Final pass (#30) and scoring (#31)
+
+`FinalTranscriber` (Full only, the third file Lite removes) decodes the MP3s
+again after Stop — the live processor is already disposed — with chunks of
+24–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
+`transcript.final.jsonl`. Each chunk ends with an `{"op":"chunk"}` line, so a
+stopped pass is trimmed back to its last whole chunk and resumes; a
+`{"op":"complete"}` line makes `RecordingSession.TranscriptPath` prefer it,
+which is how export, review and edits follow it. `transcript.jsonl` is never
+touched. Offered on the export screen when Settings' `FinalPass` is `ask`,
+started by itself on `auto`. `Documents\VoxMark\retranscribe.json` overrides
+model, chunk lengths, beam, prompt, context, temperature and label for test
+runs (and shows a "Test transcription" button); `nst` is read and ignored,
+since Whisper.net 1.8.1 has no option for it. Engine, elapsed time and RTF go
+to the Log and `final-run.json`; a session folder holding `reference.txt`
+also gets `test-<label>.txt/.json` scored by `WerScorer` (WER with S/D/I,
+CER, vocabulary term accuracy).
+
 ## Editions — Lite and Full
 
 Two exes from this one source tree, selected by an MSBuild property:
@@ -514,7 +529,8 @@ out**, which is the user's explicit choice: an operator who only ever marks
 speakers should see the screen they already know.
 
 Keep the `#if !VOXMARK_LITE` surface as small as it is now — three regions in
-`SetupWindow`, three in `RecordingWindow`, and the two removed files. Anything
+`SetupWindow`, three in `RecordingWindow`, three in `ExportWindow` (the final
+pass), and the three removed files. Anything
 that does not name a Whisper.net type belongs in both editions, so that a
 session recorded on a Full machine still opens, exports and reads correctly
 in Lite.

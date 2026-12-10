@@ -71,6 +71,47 @@ public sealed class TranscriptStore : IDisposable
         Write("{\"op\":\"delete\",\"start\":" + Number(segment.StartSeconds) + "}");
     }
 
+    /// <summary>Final pass (#30): one chunk fully written, so a resumed pass can skip it.</summary>
+    public void AppendChunkDone(double start, double end) =>
+        Write("{\"op\":\"chunk\",\"start\":" + Number(start) + ",\"end\":" + Number(end) + "}");
+
+    /// <summary>Final pass (#30): every chunk is in. Only a journal with this line replaces the live one.</summary>
+    public void AppendComplete() => Write("{\"op\":\"complete\",\"start\":0}");
+
+    /// <summary>True when the journal ends a finished final pass.</summary>
+    public static bool IsComplete(string path)
+    {
+        try
+        {
+            return File.Exists(path) && File.ReadLines(path).Any(l => l.StartsWith("{\"op\":\"complete\"", StringComparison.Ordinal));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Cut an unfinished final journal back to its last whole chunk and return
+    /// where that chunk ended (0 when none). Lines after it are segments of a
+    /// chunk the pass died inside; it will be decoded again.
+    /// </summary>
+    public static double TrimToLastChunk(string path)
+    {
+        if (!File.Exists(path)) return 0;
+        var lines = File.ReadAllLines(path);
+        var last = Array.FindLastIndex(lines, l => l.StartsWith("{\"op\":\"chunk\"", StringComparison.Ordinal));
+        double end = 0;
+        if (last >= 0)
+        {
+            using var doc = JsonDocument.Parse(lines[last]);
+            end = doc.RootElement.GetProperty("end").GetDouble();
+        }
+        File.WriteAllLines(path + ".tmp", lines.Take(last + 1));
+        File.Move(path + ".tmp", path, overwrite: true);
+        return end;
+    }
+
     private void Write(string line)
     {
         var bytes = Encoding.UTF8.GetBytes(line + "\n");

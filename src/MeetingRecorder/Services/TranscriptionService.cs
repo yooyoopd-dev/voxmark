@@ -367,7 +367,8 @@ public sealed class TranscriptionService : IDisposable
     /// sampling strategy. The caller adds its own segment handler and builds.
     /// </summary>
     internal static WhisperProcessorBuilder ConfigureBuilder(WhisperProcessorBuilder builder, string? language,
-                                                            string prompt, bool beam)
+                                                            string prompt, bool beam,
+                                                            bool noContext = true, float? temperature = null)
     {
         builder = builder
             // Leave one core for the recorder and the UI; whisper will
@@ -389,7 +390,9 @@ public sealed class TranscriptionService : IDisposable
             // applied to every chunk, so what is given up is only the
             // previous chunk's wording, which a chunk cut at a pause or a
             // handover seldom needs.
-            .WithNoContext();
+            ;
+        if (noContext) builder = builder.WithNoContext();
+        if (temperature is { } t) builder = builder.WithTemperature(t);
 
         builder = string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
             ? builder.WithLanguageDetection()

@@ -33,6 +33,11 @@ public sealed class ExportWindow : ShellWindow
     private Border? _correctionsCard;
     private readonly TextBlock _filesHeading;
     private readonly Button _copyButton;
+#if !VOXMARK_LITE
+    private CancellationTokenSource? _finalCancel;
+    private readonly TextBlock _finalStatus = Ui.Wrap("", 12, Palette.TextMutedBrush);
+    private Button? _finalButton;
+#endif
 
     public ExportWindow(RecordingSession session, bool alreadyWritten)
         : base("Finishing — " + session.Title, 760, 800)
@@ -121,6 +126,9 @@ public sealed class ExportWindow : ShellWindow
         content.Children.Add(filesCard);
         content.Children.Add(summaryCard);
         content.Children.Add(_correctionsCard);
+#if !VOXMARK_LITE
+        if (FinalPassCard() is { } finalCard) content.Children.Add(finalCard);
+#endif
         content.Children.Add(actions);
 
         return new ScrollViewer
@@ -494,6 +502,85 @@ public sealed class ExportWindow : ShellWindow
         row.Margin = new Thickness(0, 0, 0, 6);
         return row;
     }
+
+#if !VOXMARK_LITE
+    /// <summary>
+    /// The final pass (#30), offered when Settings asks for it or a
+    /// retranscribe.json test file exists (#31). "Always" starts it by itself.
+    /// </summary>
+    private UIElement? FinalPassCard()
+    {
+        var mode = TranscriptionSettingsStore.Load().FinalPass;
+        var testing = File.Exists(FinalTranscriber.OverridesPath);
+        var recognised = _session.Transcript.Count > 0 || _session.TranscriptionDescription.Length > 0;
+        if (!testing && (!recognised || mode is not ("ask" or "auto"))) return null;
+
+        _finalButton = Ui.MakeButton(testing ? "Test transcription" : "Re-transcribe now", null, "ChipButton",
+            (_, _) => RunFinalPass());
+        _finalButton.HorizontalAlignment = HorizontalAlignment.Left;
+        _finalStatus.Text = TranscriptStore.IsComplete(_session.FinalTranscriptPath)
+            ? "A final transcript is already in use. Running again starts it over."
+            : "Decodes the MP3 again with long chunks cut at every mark — slower than live, more accurate. " +
+              "The live transcript is kept; the Markdown is rewritten when it finishes. Stopping is safe: " +
+              "the next run resumes.";
+
+        if (mode == "auto" && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
+            Dispatcher.InvokeAsync(RunFinalPass, DispatcherPriority.ApplicationIdle);
+
+        var card = Ui.Card(Ui.Vertical(10, Ui.Section("Final pass"), _finalStatus, _finalButton), new Thickness(15));
+        card.Margin = new Thickness(0, 12, 0, 0);
+        return card;
+    }
+
+    private async void RunFinalPass()
+    {
+        if (_finalCancel is { } running)
+        {
+            running.Cancel();
+            return;
+        }
+
+        try
+        {
+            // A completed pass being re-run starts from scratch.
+            if (TranscriptStore.IsComplete(_session.FinalTranscriptPath)) File.Delete(_session.FinalTranscriptPath);
+
+            _finalCancel = new CancellationTokenSource();
+            var token = _finalCancel.Token;
+            if (_finalButton is not null) _finalButton.Content = "Stop";
+            _finalStatus.Foreground = Palette.TextMutedBrush;
+
+            var error = await Task.Run(() => FinalTranscriber.Run(_session,
+                text => Dispatcher.InvokeAsync(() => _finalStatus.Text = text), token));
+
+            if (error is not null)
+            {
+                _finalStatus.Text = error;
+                _finalStatus.Foreground = Palette.WarnBrush;
+                return;
+            }
+
+            _session.Transcript = TranscriptStore.Replay(_session.TranscriptPath);
+            BuildSummary();
+            BuildCorrections();
+            RefreshFiles("pending");
+            WriteMarkdown();
+            _finalStatus.Text = "Final transcript written and the Markdown replaced. The live one is kept in transcript.jsonl.";
+            _finalStatus.Foreground = Palette.GoodBrush;
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Final pass: " + ex);
+            _finalStatus.Text = "The final pass failed: " + ex.Message;
+            _finalStatus.Foreground = Palette.WarnBrush;
+        }
+        finally
+        {
+            _finalCancel = null;
+            if (_finalButton is not null) _finalButton.Content = "Re-transcribe now";
+        }
+    }
+#endif
 
     private void OpenFolder()
     {
