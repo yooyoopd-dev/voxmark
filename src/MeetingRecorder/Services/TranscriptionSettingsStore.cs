@@ -153,16 +153,23 @@ public static class TranscriptionSettingsStore
         return new Settings();
     }
 
-    public static void Save(Settings settings)
+    /// <summary>Null once written; otherwise why not, for the screen to show.</summary>
+    public static string? Save(Settings settings)
     {
         try
         {
             AppPaths.EnsureRoot();
             File.WriteAllText(Path, JsonSerializer.Serialize(settings, Json));
+            return null;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Failing to remember the choice must not block starting a meeting.
+            // Failing to remember the choice must not block starting a meeting,
+            // but it must be said: swallowed, a blocked write reads back as
+            // "Not set" and looks like the pick was ignored.
+            var why = AppPaths.WriteFailure(Path, ex);
+            AppPaths.Note(why);
+            return why;
         }
     }
 }

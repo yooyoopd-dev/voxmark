@@ -791,11 +791,11 @@ public sealed class SettingsWindow : ShellWindow
     }
 
     /// <summary>Read-modify-write, so one field never clears the others.</summary>
-    private static void Speech(Action<TranscriptionSettingsStore.Settings> change)
+    private void Speech(Action<TranscriptionSettingsStore.Settings> change)
     {
         var settings = TranscriptionSettingsStore.Load();
         change(settings);
-        TranscriptionSettingsStore.Save(settings);
+        if (TranscriptionSettingsStore.Save(settings) is { } why) Say(why, Palette.RecBrush);
     }
 #endif
 

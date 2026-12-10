@@ -260,6 +260,7 @@ public sealed class RecordingWindow : ShellWindow
             // Anything long enough to need more room than this belongs in the
             // notice banner, which is where the real failures already go.
             _transcriptStatus.MaxWidth = 200;
+            _transcriptStatus.TextWrapping = TextWrapping.Wrap;
             _transcriptRow = BuildTranscriptRow();
             try
             {
@@ -299,6 +300,17 @@ public sealed class RecordingWindow : ShellWindow
         // screen after this one is minimised into the background — with the
         // tile it belongs to nowhere in sight.
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) CloseCardPopup(); };
+
+        // Shrinking the window (restore from maximised) can leave the strip
+        // taller than the space now left, squeezing the grid to 0px — and a
+        // 0px grid fires no SizeChanged, so the strip never gives it back.
+        // Drop to the minimum and refit once layout has settled.
+        SizeChanged += (_, _) =>
+        {
+            if (_transcriptView is null) return;
+            _transcriptView.SetFitHeight(TranscriptView.StripHeight);
+            Dispatcher.InvokeAsync(FitTranscriptToGrid, System.Windows.Threading.DispatcherPriority.Loaded);
+        };
 
         SourceInitialized += (_, _) => StartRecording(deviceNumber);
     }
@@ -419,8 +431,9 @@ public sealed class RecordingWindow : ShellWindow
 
         // Which language whisper was told to hear — the first thing to check
         // when the strip fills with nonsense.
-        var language = Ui.Text("Language: " + TranscriptionSettingsStore.LanguageName(_session.Options.TranscriptionLanguage),
+        var language = Ui.Wrap("Language: " + TranscriptionSettingsStore.LanguageName(_session.Options.TranscriptionLanguage),
             11, Palette.AccentTextBrush);
+        language.MaxWidth = 200;
         language.Margin = new Thickness(0, 0, 0, 2);
 
         var side = Ui.Vertical(0, language, _transcriptStatus!, hint);
