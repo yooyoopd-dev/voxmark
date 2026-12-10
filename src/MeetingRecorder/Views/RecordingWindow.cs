@@ -195,13 +195,15 @@ public sealed class RecordingWindow : ShellWindow
 
         _pauseButton = Ui.MakeButton("⏸ Pause", "Ctrl+P", "GhostButton", (_, _) => TogglePause());
 
-        _waveform = new WaveformView();
+        _waveform = new WaveformView { Cursor = Cursors.Cross };
+        _waveform.Clicked += ArmCorrectionPoint;
         _waveWell = Ui.Well(_waveform, new Thickness(0), 8);
         // Set for real in BuildBody, once it is known whether the transcript
         // strip is taking a slice of this screen's height.
         _waveWell.Height = TallWaveHeight;
 
-        _minimap = new BlockLaneView { AllowTwoRows = session.Options.AllowOverlappingMarks, IsInteractive = false };
+        _minimap = new BlockLaneView { AllowTwoRows = session.Options.AllowOverlappingMarks, IsInteractive = true };
+        _minimap.Scrubbed += ArmCorrectionPoint;
         _minimapClock = Ui.Mono("00:00:00 / whole session", 11, Palette.TextMutedBrush);
 
         _speakersHeading = Ui.Section("Speakers · " + session.Speakers.Count + " of " + Speaker.MaxSpeakers);
@@ -540,6 +542,7 @@ public sealed class RecordingWindow : ShellWindow
         {
             var tile = new SpeakerTile(speaker, density, _compactLayout) { Margin = new Thickness(4) };
             tile.Tapped += slot => ToggleSpeaker(slot, viaHotkey: false);
+            tile.ReassignRequested += CorrectSpeaker;
             tile.EditRequested += ShowRenameCard;
             tile.DeleteRequested += ShowRemoveCard;
             _tileGrid.Children.Add(tile);
@@ -1183,6 +1186,44 @@ public sealed class RecordingWindow : ShellWindow
         _dock.ShowNotice(_marking.ActiveSlot is null
             ? "Nothing is open — press a speaker's key first, then ← → to trim its start"
             : "That start cannot move any further", false);
+    }
+
+    /// <summary>Where the operator clicked the waveform or minimap: the next right-click corrects from there.</summary>
+    private double? _correctionPoint;
+
+    /// <summary>#35-A step one for a missed handover: pick the point it happened.</summary>
+    private void ArmCorrectionPoint(double seconds)
+    {
+        if (_stopping) return;
+        _correctionPoint = seconds;
+        _minimap.PlayheadSeconds = seconds;
+        _minimap.InvalidateVisual();
+        _dock.ShowNotice("Point set at " + Ui.Clock(seconds) +
+                         " — right-click the speaker who was talking from there", false);
+    }
+
+    /// <summary>
+    /// #35-A step two, a right-click on a tile. With a point set, the turn from
+    /// that point goes to this speaker (split + reassign as one undo step);
+    /// without one, the current turn does. Ctrl+Z or the dock's undo reverts it.
+    /// </summary>
+    private void CorrectSpeaker(int slot)
+    {
+        if (_awaitingStopConfirm || _stopping) return;
+
+        var at = _correctionPoint;
+        _correctionPoint = null;
+        _minimap.PlayheadSeconds = null;
+        _minimap.InvalidateVisual();
+
+        var done = at is { } point ? _marking.ReassignFrom(point, slot) : _marking.ReassignLatest(slot);
+        if (!done) return;
+
+        if (at is { } boundary) NoteBoundary(boundary);
+        var name = _session.SpeakerForSlot(slot)?.Name ?? "?";
+        _dock.ShowNotice(at is { } start
+            ? "From " + Ui.Clock(start) + " the turn is " + name
+            : "The turn is now " + name, true);
     }
 
     private void OnGlobalHotkey(MarkKey key)

@@ -101,6 +101,19 @@ public sealed class WaveformView : FrameworkElement
         foreach (var slice in slices) Push(slice);
     }
 
+    /// <summary>A click on the trace, as recording time (#35-A: where a missed handover was).</summary>
+    public event Action<double>? Clicked;
+
+    protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        const double padX = 10;
+        var innerWidth = Math.Max(1, ActualWidth - padX * 2);
+        var windowStart = Math.Max(WindowSeconds, CurrentSeconds) - WindowSeconds;
+        var seconds = windowStart + (e.GetPosition(this).X - padX) / innerWidth * WindowSeconds;
+        Clicked?.Invoke(Math.Clamp(seconds, 0, CurrentSeconds));
+    }
+
     public void SetBoundaries(IReadOnlyList<WaveformBoundary> boundaries) => _boundaries = boundaries;
 
     public void Clear()
