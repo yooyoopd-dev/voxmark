@@ -250,6 +250,11 @@ public sealed class TranscriptEditorWindow : ShellWindow
             FontSize = 13.5,
             AcceptsReturn = false,
             TextWrapping = TextWrapping.Wrap,
+            // Borderless, so the line does not move when it opens for editing
+            // (#51); the input style's well and padding are for forms.
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
         };
 
         var committed = false;

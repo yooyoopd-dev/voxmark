@@ -958,7 +958,7 @@ public sealed class RecordingWindow : ShellWindow
         var backlog = _transcription.BacklogSeconds;
         var dropped = _transcription.DroppedSeconds;
         var suppressed = _transcription.SuppressedSegments;
-        var repeated = _transcription.RepeatedSegments;
+        var repeated = _transcription.RepeatedSegments + _transcription.CollapsedRepeats;
         var fixes = _transcription.DictionaryFixes;
 
         _transcriptStatus.Text = dropped >= 1
@@ -1502,9 +1502,9 @@ public sealed class RecordingWindow : ShellWindow
         if (_session.SpeakerForSlot(slot) is not { } speaker) return;
         if (!_tiles.TryGetValue(slot, out var tile)) return;
 
-        var field = new TextBox
+        TextBox Field(string text) => new()
         {
-            Text = speaker.Name,
+            Text = text,
             FontSize = 15,
             MinWidth = 200,
             Foreground = Palette.TextBrush,
@@ -1512,38 +1512,53 @@ public sealed class RecordingWindow : ShellWindow
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
         };
+        var field = Field(speaker.Name);
+        var subtitle = Field(speaker.Role ?? "");
 
         void Commit()
         {
             var name = field.Text.Trim();
+            var role = subtitle.Text.Trim();
             CloseCardPopup();
-            if (name.Length == 0 || name == speaker.Name) return;
+            if (name.Length == 0) name = speaker.Name;
+            if (name == speaker.Name && role == (speaker.Role ?? "")) return;
 
             speaker.Name = name;
-            if (_tiles.TryGetValue(slot, out var renamed)) renamed.SetName(name);
+            speaker.Role = role;
+            if (_tiles.TryGetValue(slot, out var renamed))
+            {
+                renamed.SetName(name);
+                renamed.SetRole(role);
+            }
 
             // Everything that prints a name reads it from the roster, so the
             // dock, the toast and the waveform flags only need telling that
-            // it changed.
+            // it changed. The export reads the subtitle from the same place.
             _toast.SetRoster(_session.Speakers);
             _dock.Refresh();
-            _dock.ShowNotice("Renamed to " + name, false);
+            _dock.ShowNotice("Updated " + name, false);
             PersistSession(_capture.ElapsedSeconds);
         }
 
-        field.KeyDown += (_, e) =>
+        // Enter saves from either field, Esc cancels; Tab moves between them
+        // as it does anywhere.
+        KeyEventHandler keys = (_, e) =>
         {
             if (e.Key == Key.Enter) { Commit(); e.Handled = true; }
             else if (e.Key == Key.Escape) { CloseCardPopup(); e.Handled = true; }
         };
+        field.KeyDown += keys;
+        subtitle.KeyDown += keys;
 
         var save = Ui.MakeButton("Save", "Enter", "ChipButtonAccent", (_, _) => Commit());
         var cancel = Ui.MakeButton("Cancel", "Esc", "ChipButton", (_, _) => CloseCardPopup());
         cancel.Margin = new Thickness(8, 0, 0, 0);
 
         var body = Ui.Vertical(10,
-            Ui.Section("Rename speaker"),
+            Ui.Section("Edit speaker"),
             Ui.Well(Ui.Vertical(0, Ui.Text("Title", 10, Palette.TextMutedBrush), field),
+                new Thickness(10, 6, 10, 6), 6),
+            Ui.Well(Ui.Vertical(0, Ui.Text("Subtitle", 10, Palette.TextMutedBrush), subtitle),
                 new Thickness(10, 6, 10, 6), 6),
             Ui.Columns(0, Ui.Filler(), save, cancel));
 

@@ -1,6 +1,6 @@
 # 실시간 자막 반복, 녹음화면 편집, 전역 단축키, 다시 인식 결과 비교 계획
 
-상태: **계획됨, 아직 구현 안 됨.** 작업은 아래 GitHub issue로 관리함. 구현이 끝나면 이 문서와 `CLAUDE.md`를 실제 동작에 맞게 고침.
+상태: **v1.5.3(#50–#53) 구현됨. #54·#55는 계획됨.** 작업은 아래 GitHub issue로 관리함. 구현이 끝나면 이 문서와 `CLAUDE.md`를 실제 동작에 맞게 고침.
 
 환경: NVIDIA RTX 4050 사내 PC, `ggml-distil-large-v3.5.bin`, 영어 회의(영어 정확도 우선 모드), v1.5.2.
 
@@ -44,6 +44,7 @@
    - 글자 20자 이상인 줄은 단어 유사도가 90% 이상이면 반복으로 봄.
    - 짧은 맞장구는 지금 규칙(연속 3번째부터 버림)을 유지함.
 3. **디코더 쪽 설정 확인.** Whisper.net 1.8.1에 entropy와 logprob 기준값(온도 재시도), 조각당 최대 토큰 수 옵션이 있는지 먼저 확인함. 있는 것만 쓰고, 결과는 이 문서에 기록함.
+   - **결과:** `WithEntropyThreshold`, `WithLogProbThreshold`, `WithTemperatureInc`, `WithMaxTokensPerSegment`가 있음. 온도 재시도는 whisper.cpp 기본값(entropy 2.4, logprob −1.0, +0.2)으로 이미 켜져 있어서 그대로 둠. 조각당 최대 토큰 수는 실제 긴 발화를 자를 수 있어서 쓰지 않음.
 4. **테스트.** 위 실제 문장으로 Linux 단위 테스트를 만듦. 사람이 실제로 했을 법한 말은 지우지 않는다는 원칙("Tighten these only against recordings")을 지킴.
 
 ## 2. 자막 수정 칸 테두리 (#51)
