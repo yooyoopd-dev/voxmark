@@ -81,7 +81,7 @@ public sealed class TranscriptionService : IDisposable
     /// silent window comes back as "Thank you for watching" or a repeated
     /// phrase from the prompt. It is skipped, and the skip is counted.
     /// </summary>
-    private const float SilencePeak = 0.001f;
+    private const float SilencePeak = ChunkPlanner.SilencePeak;
 
     /// <summary>
     /// How far behind the transcriber may fall before it starts dropping
@@ -786,18 +786,7 @@ public sealed class TranscriptionService : IDisposable
         }
     }
 
-    /// <summary>Is there nothing in this chunk at all? See <see cref="SilencePeak"/>.</summary>
-    private static bool IsSilent(float[] chunk)
-    {
-        var peak = 0f;
-        foreach (var sample in chunk)
-        {
-            var magnitude = Math.Abs(sample);
-            if (magnitude > peak) peak = magnitude;
-            if (peak >= SilencePeak) return false;
-        }
-        return true;
-    }
+    private static bool IsSilent(float[] chunk) => ChunkPlanner.IsSilent(chunk);
 
     /// <summary>
     /// The operator's vocabulary as one prompt line. Terms may be separated

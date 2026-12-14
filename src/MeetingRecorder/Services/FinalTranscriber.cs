@@ -60,28 +60,79 @@ public static class FinalTranscriber
     private const int Rate = 16000;
 
     /// <summary>
-    /// Run (or resume) the pass. Returns null on success or a sentence for the
-    /// operator. Never throws; cancellation leaves a resumable journal.
+    /// The default chunk lengths. The quietest cut is searched from 60 % of the
+    /// window, so with 16–28 s it looks over roughly 17–28 s for a pause —
+    /// at 24–28 s it only had four seconds to find one and often cut through
+    /// a word, which costs it on both sides of the cut.
     /// </summary>
-    public static string? Run(RecordingSession session, Action<string> progress, CancellationToken cancel)
+    public const double DefaultMinChunk = 16, DefaultMaxChunk = 28;
+
+    /// <summary>What a pass would use: model, language and a notice when the Settings choice was set aside.</summary>
+    public sealed record Plan(WhisperRuntime.ModelResult Model, string Language, bool SeparateModel, string? Notice);
+
+    /// <summary>
+    /// Model order: retranscribe.json, then Settings' final pass model, then
+    /// the model this meeting was transcribed with (the session's own options,
+    /// not today's Settings). An English-only final model is not used for a
+    /// meeting in another language.
+    /// </summary>
+    public static Plan PlanFor(RecordingSession session)
+    {
+        var settings = TranscriptionSettingsStore.Load();
+        var o = LoadOverrides();
+        var options = session.Options;
+        var english = TranscriptionSettingsStore.UsesEnglishMode(options.EnglishMode, options.TranscriptionLanguage,
+                                                                 options.EnglishModelPath);
+        var language = english ? "en" : options.TranscriptionLanguage;
+        var liveModel = WhisperRuntime.ResolveModel(english ? options.EnglishModelPath : options.WhisperModelPath);
+
+        if (!string.IsNullOrWhiteSpace(o.Model))
+            return new Plan(WhisperRuntime.ResolveModel(o.Model), language, true, null);
+
+        if (!string.IsNullOrWhiteSpace(settings.FinalModelPath))
+        {
+            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath);
+            var englishOnly = IsEnglishOnly(final.Name);
+            if (englishOnly && !string.Equals(language, "en", StringComparison.OrdinalIgnoreCase))
+                return new Plan(liveModel, language, false,
+                    final.Name + " is English-only and this meeting is not English — using the meeting's own model.");
+            if (!final.IsUsable)
+                return new Plan(liveModel, language, false,
+                    "The final pass model cannot be used (" + (final.Problem ?? "unknown") + ") — using the meeting's own model.");
+            return new Plan(final, language, true, null);
+        }
+
+        return new Plan(liveModel, language, false, null);
+    }
+
+    private static bool IsEnglishOnly(string name) =>
+        name.Contains(".en", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("distil", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The result of a run: an error sentence, or the summary line for the operator.</summary>
+    public sealed record Result(string? Error, string? Summary);
+
+    /// <summary>
+    /// Run (or resume) the pass. Never throws; cancellation leaves a resumable journal.
+    /// </summary>
+    public static Result Run(RecordingSession session, Action<string> progress, CancellationToken cancel)
     {
         try
         {
-            if (WhisperRuntime.Probe() is { } runtimeProblem) return runtimeProblem;
+            if (WhisperRuntime.Probe() is { } runtimeProblem) return new Result(runtimeProblem, null);
 
             var settings = TranscriptionSettingsStore.Load();
             var o = LoadOverrides();
-            var options = session.Options;
-            var english = TranscriptionSettingsStore.UsesEnglishMode(options.EnglishMode, options.TranscriptionLanguage,
-                                                                     settings.EnglishModelPath);
-            var model = WhisperRuntime.ResolveModel(o.Model ?? (english ? settings.EnglishModelPath : settings.ModelPath));
-            if (!model.IsUsable) return model.Problem ?? "No speech model is available.";
+            var plan = PlanFor(session);
+            var model = plan.Model;
+            if (plan.Notice is not null) AppPaths.Note("Final pass: " + plan.Notice);
+            if (!model.IsUsable) return new Result(model.Problem ?? "No speech model is available.", null);
             if (WhisperRuntime.NativeSafePath(model.Path) is not { } nativePath)
-                return "The speech model's path contains characters the engine cannot open.";
+                return new Result("The speech model's path contains characters the engine cannot open.", null);
 
-            var min = Math.Clamp(o.MinChunk ?? 24, 2.5, 30);
-            var max = Math.Clamp(o.MaxChunk ?? 28, min, 30);
-            var language = english ? "en" : options.TranscriptionLanguage;
+            var min = Math.Clamp(o.MinChunk ?? DefaultMinChunk, 2.5, 30);
+            var max = Math.Clamp(o.MaxChunk ?? DefaultMaxChunk, min, 30);
+            var language = plan.Language;
             var label = string.IsNullOrWhiteSpace(o.Label) ? "final" : o.Label.Trim();
 
             var corrections = TranscriptDictionary.Parse(TranscriptDictionary.CorrectionsFor(settings, language));
@@ -95,14 +146,17 @@ public static class FinalTranscriber
             var watch = Stopwatch.StartNew();
             double decoded = 0;
 
-            using var factory = WhisperFactory.FromPath(nativePath, new WhisperFactoryOptions { UseGpu = true });
-            var onGpu = !string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase);
-            var beam = o.Beam ?? (settings.Accuracy ?? "auto").Trim().ToLowerInvariant() switch
+            using var factory = WhisperFactory.FromPath(nativePath, new WhisperFactoryOptions
             {
-                "best" => true,
-                "fast" => false,
-                _ => onGpu,
-            };
+                UseGpu = true,
+                UseFlashAttention = WhisperRuntime.PredictEngine(WhisperRuntime.InspectGpu()) == "CUDA",
+            });
+            // No real-time limit here, so beam search unless the operator
+            // asked for speed — on the CPU too.
+            var beam = o.Beam ?? !string.Equals((settings.Accuracy ?? "auto").Trim(), "fast",
+                                                StringComparison.OrdinalIgnoreCase);
+            int chunks = 0;
+            double silentSkipped = 0;
 
             double chunkStart = 0, chunkLength = 0;
             var pending = new List<TranscriptSegment>();
@@ -138,9 +192,16 @@ public static class FinalTranscriber
                     chunkLength = length / (double)Rate;
                     if (chunkStart + chunkLength <= resumeFrom + 0.001) continue;
 
-                    progress("Final pass · " + Ui.Clock(chunkStart) + " of " + Ui.Clock(total));
+                    progress("Final pass · " + WhisperRuntime.ShortModelName(model.Name) + " · " +
+                             Ui.Clock(chunkStart) + " of " + Ui.Clock(total));
                     pending.Clear();
-                    processor.Process(audio.AsSpan(start, length).ToArray());
+                    if (ChunkPlanner.IsSilent(audio.AsSpan(start, length)))
+                        silentSkipped += chunkLength;
+                    else
+                    {
+                        processor.Process(audio.AsSpan(start, length).ToArray());
+                        chunks++;
+                    }
                     foreach (var s in pending) store.Append(s);
                     store.AppendChunkDone(chunkStart, chunkStart + chunkLength);
                     decoded += chunkLength;
@@ -161,24 +222,32 @@ public static class FinalTranscriber
                 ["language"] = language, ["beam"] = beam, ["minChunk"] = min, ["maxChunk"] = max,
                 ["context"] = o.Context == true, ["temperature"] = o.Temperature, ["nstIgnored"] = o.Nst,
                 ["decodedSeconds"] = decoded, ["elapsedSeconds"] = elapsed, ["rtf"] = rtf,
-                ["resumedFrom"] = resumeFrom,
+                ["resumedFrom"] = resumeFrom, ["chunks"] = chunks, ["silentSkippedSeconds"] = silentSkipped,
+                ["suppressed"] = gate.Suppressed, ["repeated"] = gate.Repeated, ["collapsed"] = gate.Collapsed,
+                ["dictionaryFixes"] = gate.DictionaryFixes, ["separateModel"] = plan.SeparateModel,
             };
             File.WriteAllText(Path.Combine(session.SessionFolder, "final-run.json"),
                 JsonSerializer.Serialize(run, new JsonSerializerOptions { WriteIndented = true }));
-            AppPaths.Note("Final pass: " + description + ", " + decoded.ToString("0") + " s in " +
-                          elapsed.ToString("0") + " s (RTF " + rtf.ToString("0.00") + ").");
+            var summary = WhisperRuntime.ShortModelName(model.Name) + " / " + (language.Length > 0 ? language : "en") +
+                          " / " + WhisperRuntime.LoadedRuntimeLabel + (beam ? " / beam 5" : " / greedy") +
+                          " · " + chunks + " chunks" +
+                          (chunks > 0 ? ", avg " + ((decoded - silentSkipped) / chunks).ToString("0.0") + " s" : "") +
+                          (silentSkipped > 0 ? " · " + silentSkipped.ToString("0") + " s silent skipped" : "") +
+                          " · " + gate.Suppressed + " filtered, " + gate.Repeated + " repeats" +
+                          " · " + Ui.Clock(decoded) + " in " + Ui.Clock(elapsed) + " (RTF " + rtf.ToString("0.00") + ")";
+            AppPaths.Note("Final pass: " + summary + (resumeFrom > 0 ? ", resumed from " + Ui.Clock(resumeFrom) : "") + ".");
 
             WriteTestScore(session, label, run, settings, language);
-            return null;
+            return new Result(null, summary);
         }
         catch (OperationCanceledException)
         {
-            return "Final pass stopped — run it again to resume where it left off.";
+            return new Result("Final pass stopped — run it again to resume where it left off.", null);
         }
         catch (Exception ex)
         {
             AppPaths.Note("Final pass failed: " + ex);
-            return "The final pass failed: " + ex.Message;
+            return new Result("The final pass failed: " + ex.Message, null);
         }
     }
 

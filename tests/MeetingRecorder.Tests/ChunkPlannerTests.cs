@@ -89,4 +89,27 @@ public class ChunkPlannerTests
         Assert.Contains(20 * Rate, starts);
         Assert.DoesNotContain(21 * Rate, starts); // 1 s after a cut: under the 2.5 s floor
     }
+
+    [Fact]
+    public void IsSilent_only_below_minus_60_dBFS()
+    {
+        Assert.True(ChunkPlanner.IsSilent(new float[Rate]));
+        var quiet = new float[Rate];
+        quiet[100] = 0.0009f;
+        Assert.True(ChunkPlanner.IsSilent(quiet));
+        quiet[200] = -0.002f;
+        Assert.False(ChunkPlanner.IsSilent(quiet));
+    }
+
+    [Fact]
+    public void Long_chunks_find_a_pause_well_before_the_ceiling()
+    {
+        // Speech with one pause at 19–19.5 s: 16–28 s chunks cut there,
+        // 24–28 s ones could not reach it.
+        var audio = Noise(40 * Rate, 3);
+        for (var i = 19 * Rate; i < 19 * Rate + Rate / 2; i++) audio[i] = 0;
+
+        var plan = ChunkPlanner.Plan(audio, Rate, Array.Empty<double>(), 16, 28);
+        Assert.InRange(plan[0].Length, 19 * Rate, 19 * Rate + Rate / 2);
+    }
 }
