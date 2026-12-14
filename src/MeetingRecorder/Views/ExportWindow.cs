@@ -37,7 +37,9 @@ public sealed class ExportWindow : ShellWindow
     private CancellationTokenSource? _finalCancel;
     private readonly TextBlock _finalStatus = Ui.Wrap("", 12, Palette.TextMutedBrush);
     private Button? _finalButton;
+    private readonly Border _finalHost = new();
 #endif
+    private Button? _settingsButton;
 
     public ExportWindow(RecordingSession session, bool alreadyWritten)
         : base("Finishing — " + session.Title, 760, 800)
@@ -117,7 +119,13 @@ public sealed class ExportWindow : ShellWindow
 
         var done = Ui.MakeButton("Done", null, "AccentButton", (_, _) => Finish());
 
-        var actions = Ui.Columns(3, openFolder, _copyButton, review, Ui.Filler(), done);
+        // The PC's settings — final pass mode, model, dictionary — without
+        // going back to the Library first (#53).
+        _settingsButton = Ui.MakeButton("⚙ Settings", null, "GhostButton", (_, _) => OpenSettings());
+        _settingsButton.MinHeight = 40;
+        _settingsButton.Margin = new Thickness(10, 0, 0, 0);
+
+        var actions = Ui.Columns(3, openFolder, _copyButton, review, _settingsButton, Ui.Filler(), done);
         actions.Margin = new Thickness(0, 20, 0, 0);
 
         var content = new StackPanel();
@@ -127,7 +135,8 @@ public sealed class ExportWindow : ShellWindow
         content.Children.Add(summaryCard);
         content.Children.Add(_correctionsCard);
 #if !VOXMARK_LITE
-        if (FinalPassCard() is { } finalCard) content.Children.Add(finalCard);
+        content.Children.Add(_finalHost);
+        RefreshFinalPassCard();
 #endif
         content.Children.Add(actions);
 
@@ -503,7 +512,38 @@ public sealed class ExportWindow : ShellWindow
         return row;
     }
 
+    /// <summary>
+    /// The same Settings dialog the Library opens. Refused while a final pass
+    /// runs, since the pass has already read the model and dictionary; on
+    /// return the Final pass card is rebuilt from what was chosen.
+    /// </summary>
+    private void OpenSettings()
+    {
 #if !VOXMARK_LITE
+        if (_finalCancel is not null) return;
+#endif
+        try
+        {
+            new SettingsWindow { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Settings from export: " + ex);
+        }
+#if !VOXMARK_LITE
+        RefreshFinalPassCard();
+#endif
+    }
+
+#if !VOXMARK_LITE
+    private void RefreshFinalPassCard()
+    {
+        _finalHost.Child = null;
+        (_finalStatus.Parent as Panel)?.Children.Remove(_finalStatus);
+        _finalButton = null;
+        _finalHost.Child = FinalPassCard();
+    }
+
     /// <summary>
     /// The final pass (#30), offered when Settings asks for it or a
     /// retranscribe.json test file exists (#31). "Always" starts it by itself.
@@ -548,6 +588,7 @@ public sealed class ExportWindow : ShellWindow
             _finalCancel = new CancellationTokenSource();
             var token = _finalCancel.Token;
             if (_finalButton is not null) _finalButton.Content = "Stop";
+            if (_settingsButton is not null) _settingsButton.IsEnabled = false;
             _finalStatus.Foreground = Palette.TextMutedBrush;
 
             var error = await Task.Run(() => FinalTranscriber.Run(_session,
@@ -578,6 +619,7 @@ public sealed class ExportWindow : ShellWindow
         {
             _finalCancel = null;
             if (_finalButton is not null) _finalButton.Content = "Re-transcribe now";
+            if (_settingsButton is not null) _settingsButton.IsEnabled = true;
         }
     }
 #endif

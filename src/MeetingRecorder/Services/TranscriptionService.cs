@@ -181,6 +181,9 @@ public sealed class TranscriptionService : IDisposable
     /// <summary>Recognised lines withheld because they repeated the line before them. See <see cref="SegmentGate.RepeatWindowSeconds"/>.</summary>
     public int RepeatedSegments => _gate.Repeated;
 
+    /// <summary>Loops inside one line shrunk to one occurrence. See <see cref="RepeatCollapser"/>.</summary>
+    public int CollapsedRepeats => _gate.Collapsed;
+
     /// <summary>Places a dictionary correction rewrote recognised text. Proof on the strip that the rules are firing.</summary>
     public int DictionaryFixes => _gate.DictionaryFixes;
 

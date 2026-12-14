@@ -151,7 +151,7 @@ Implemented, with the guide section each answers to:
   action for no height at all. Any future addition to the top of this screen
   has to be paid for out of the waveform, the minimap or the dock; see
   "The recording screen's height budget" below for the arithmetic.
-  Each tile carries ✎ rename and ✕ remove in its top-right corner, opening
+  Each tile carries ✎ edit (title and subtitle, #52) and ✕ remove in its top-right corner, opening
   a popup over that tile; both swallow their own click so neither ever
   marks. Removal is refused for a speaker who already has marks — their
   rows would have nobody to name — and asks twice otherwise.
@@ -171,7 +171,8 @@ Implemented, with the guide section each answers to:
   library lists past sessions and offers one-click recovery.
 - **08 stop & export** — inline stop confirmation (never a modal), auto-close
   of the open mark, the finalise-pass export screen with per-speaker talk
-  time and an honest "Unmarked" row.
+  time and an honest "Unmarked" row, plus a ⚙ Settings button (#53), off
+  while a final pass runs, that rebuilds the Final pass card on return.
 - **Mark start offset defaults to 0** (`SessionOptions.MarkStartOffsetSeconds`).
   The offset exists because an operator reacting to the room presses the key
   after the speaker has begun — but it is wrong for one watching the waveform
@@ -221,7 +222,8 @@ Implemented, with the guide section each answers to:
   hallucinations over silence are not correctable by typing — and **⤒ join**
   onto the line above (an `edit` carrying the new `end`, then a `delete`), for
   a sentence whisper cut in two. Tab and Shift+Tab commit and step to the
-  neighbouring line. The strip's **⤢** toggle doubles its height out of the
+  neighbouring line; the edit field is borderless (#51) so the line does not
+  move when it opens. The strip's **⤢** toggle doubles its height out of the
   grid's share (`TranscriptView.ExpandedStripHeight`), remembered per PC in
   `AppSettingsStore.TranscriptStripExpanded`.
   After the meeting, **Review transcript…** on the export screen opens
@@ -274,10 +276,8 @@ list and the sections it touches as each issue lands.
   final pass below; live corrections offered as dictionary rules first.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
-- **#50–#55** — [`docs/live-and-final-pass-plan.md`](docs/live-and-final-pass-plan.md):
-  collapse in-line repeat loops and widen the repeat check (#50), borderless
-  transcript edit field (#51), subtitle in the recording-screen edit card
-  (#52), Settings from the Finishing screen (#53), Ctrl+Alt global hotkeys
+- **#54–#55** — [`docs/live-and-final-pass-plan.md`](docs/live-and-final-pass-plan.md)
+  (#50–#53 are built): Ctrl+Alt global hotkeys
   plus close/undo, listed in Settings (#54), and `{base}_final.md` plus a
   live-vs-final `{base}_compare.md` and compare window, with `{base}.md`
   staying the live record (#55).
@@ -429,7 +429,14 @@ a line **identical to the one before it** within `RepeatWindowSeconds` is the
 decoder's loop (reported on a large-v3-turbo model as one sentence stamped out
 every second or two): dropped outright from `SubstantialRepeatLength` letters
 up, and from the third in a row for an interjection, since people do say
-"Yeah." twice. Every count is surfaced on the strip's status line rather than
+"Yeah." twice. Since #50 the check also looks at the last three lines within
+30 s (`WideRepeatWindowSeconds`), which catches A-B-A and a repeat across a
+chunk boundary, and from 20 letters up it treats 90 % word similarity as a
+repeat. A loop **inside** one line ("Korea, Korea, Korea, …") is shrunk to
+one occurrence by `RepeatCollapser`: a word four times in a row, or a phrase of
+two to eight words three times; "no, no, no" stays. whisper.cpp's own
+temperature fallback (entropy 2.4, logprob −1.0) is already on by default in
+1.8.1 and is left alone. Every count is surfaced on the strip's status line rather than
 hidden, the same way dropped audio is. **Tighten these
 only against recordings**: a filter that eats a quiet interjection is worse
 than one that lets a hallucination through for the operator to strike out.

@@ -321,6 +321,8 @@ public sealed class SpeakerTile : Border
 
     public void SetName(string name) => _name.Text = name;
 
+    public void SetRole(string role) => _role.Text = role;
+
     /// <summary>
     /// Refresh the live state. <paramref name="share"/> is 0..1 of the
     /// session so far, used by the roomy layout's talk-time bar.

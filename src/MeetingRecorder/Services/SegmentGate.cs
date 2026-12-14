@@ -43,6 +43,23 @@ public sealed class SegmentGate
     public const int SubstantialRepeatLength = 12;
 
     /// <summary>
+    /// How far back, and over how many lines, a substantial line is checked
+    /// for being a repeat (#50). Wider than <see cref="RepeatWindowSeconds"/>
+    /// because the loop also comes back A-B-A and across a 24 s chunk boundary.
+    /// </summary>
+    public const double WideRepeatWindowSeconds = 30.0;
+
+    public const int RecentLines = 3;
+
+    /// <summary>
+    /// Letters from which a line that is merely nearly the same as a recent
+    /// one — a word or two apart — counts as a repeat.
+    /// </summary>
+    public const int SimilarRepeatLength = 20;
+
+    public const double SimilarRepeatThreshold = 0.9;
+
+    /// <summary>
     /// The non-speech annotations whisper emits for silence and noise —
     /// <c>[BLANK_AUDIO]</c>, <c>(music)</c>, <c>(웃음)</c>, <c>♪</c> and the
     /// like. A line that is nothing but these carries no words for the
@@ -59,6 +76,7 @@ public sealed class SegmentGate
     private string _lastLineKey = "";
     private double _lastLineEndSeconds;
     private int _repeatRun;
+    private readonly List<(string Key, string Text, double End)> _recent = new();
 
     public SegmentGate(Func<string, (string Text, int Fixes)>? rewrite = null) => _rewrite = rewrite;
 
@@ -67,6 +85,9 @@ public sealed class SegmentGate
 
     /// <summary>Lines withheld because they repeated the line before them.</summary>
     public int Repeated { get; private set; }
+
+    /// <summary>Loops inside one line shrunk to one occurrence. See <see cref="RepeatCollapser"/>.</summary>
+    public int Collapsed { get; private set; }
 
     /// <summary>Places a dictionary correction rewrote recognised text.</summary>
     public int DictionaryFixes { get; private set; }
@@ -103,6 +124,16 @@ public sealed class SegmentGate
         var startSeconds = chunkStartSeconds + start;
         var endSeconds = chunkStartSeconds + end;
 
+        // The decoder's loop inside the line: one word or phrase stamped out
+        // over and over. Shrunk to one occurrence, never dropped — the rest
+        // of the line is usually real.
+        var (collapsedText, loops) = RepeatCollapser.Collapse(text);
+        if (loops > 0)
+        {
+            text = collapsedText;
+            Collapsed += loops;
+        }
+
         // The decoder's loop: the same sentence again, a second or two on.
         var key = LineKey(text);
         if (key.Length > 0 && key == _lastLineKey && startSeconds - _lastLineEndSeconds < RepeatWindowSeconds)
@@ -115,12 +146,20 @@ public sealed class SegmentGate
                 return null;
             }
         }
+        else if (RepeatsRecent(key, text, startSeconds))
+        {
+            Repeated++;
+            return null;
+        }
         else
         {
             _lastLineKey = key;
             _lastLineEndSeconds = endSeconds;
             _repeatRun = 0;
         }
+
+        _recent.Add((key, text, endSeconds));
+        if (_recent.Count > RecentLines) _recent.RemoveAt(0);
 
         // The operator's corrections, last: the rules are written against
         // what whisper produces, and the journal and the strip should both
@@ -139,6 +178,24 @@ public sealed class SegmentGate
             Text = text,
             Probability = probability,
         };
+    }
+
+    /// <summary>
+    /// A substantial line that one of the last few, within the wide window,
+    /// already said — word for word, or from <see cref="SimilarRepeatLength"/>
+    /// letters up nearly word for word.
+    /// </summary>
+    private bool RepeatsRecent(string key, string text, double startSeconds)
+    {
+        if (key.Length < SubstantialRepeatLength) return false;
+        foreach (var r in _recent)
+        {
+            if (startSeconds - r.End >= WideRepeatWindowSeconds) continue;
+            if (r.Key == key) return true;
+            if (key.Length >= SimilarRepeatLength && r.Key.Length >= SimilarRepeatLength &&
+                RepeatCollapser.Similarity(text, r.Text) >= SimilarRepeatThreshold) return true;
+        }
+        return false;
     }
 
     /// <summary>A line reduced to lower-case letters and digits, so punctuation and capitals do not hide a repeat.</summary>
