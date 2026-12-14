@@ -607,11 +607,9 @@ public sealed class RecordingWindow : ShellWindow
 
         _hotkeys.Attach(this);
         _hotkeys.Pressed += OnGlobalHotkey;
-        _hotkeys.ClosePressed += OnGlobalClose;
-        _hotkeys.UndoPressed += OnGlobalUndo;
         _hotkeys.Register(_session.Speakers.Select(s => s.Key));
         RememberRefusedHotkeys();
-        if (_hotkeys.Failed.Count + _hotkeys.FailedActions.Count > 0)
+        if (_hotkeys.Failed.Count > 0)
         {
             // A silently unregistered hotkey looks identical to a missed
             // press, so it is named rather than swallowed (section 11).
@@ -1246,25 +1244,6 @@ public sealed class RecordingWindow : ShellWindow
         var speaker = _session.Speakers.FirstOrDefault(s => s.Key == key);
         if (speaker is null) return;
         ToggleSpeaker(speaker.SlotIndex, viaHotkey: true);
-    }
-
-    /// <summary>Ctrl+Alt+Space: the same as Space with this window focused (#54).</summary>
-    private void OnGlobalClose()
-    {
-        if (_awaitingStopConfirm || _stopping) return;
-        var elapsed = _capture.ElapsedSeconds;
-        var result = _marking.CloseAll(elapsed);
-        if (result.ClosedSlot is not null) NoteBoundary(elapsed);
-        if (!IsActive) _toast.ShowMark(_session, result, elapsed);
-    }
-
-    /// <summary>Ctrl+Alt+Z: the same as Ctrl+Z with this window focused (#54).</summary>
-    private void OnGlobalUndo()
-    {
-        if (_awaitingStopConfirm || _stopping) return;
-        var undone = _marking.Undo();
-        if (!undone) _dock.ShowNotice("Nothing left to undo", false);
-        if (!IsActive) _toast.ShowInfo(undone ? "Undone" : "Nothing left to undo");
     }
 
     /// <summary>Keep the refused keys for Settings' Global shortcuts list.</summary>

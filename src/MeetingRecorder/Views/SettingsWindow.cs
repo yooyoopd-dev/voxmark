@@ -382,8 +382,7 @@ public sealed class SettingsWindow : ShellWindow
         _hotkeyTable.Text =
             "Speakers 1–10      " + prefix + "1 … " + prefix + "0\n" +
             "Speakers 11–16     " + prefix + "Shift+1 … 6\n" +
-            "Close current mark " + GlobalHotkeyService.CloseLabel + "\n" +
-            "Undo               " + GlobalHotkeyService.UndoLabel + "\n\n" +
+            "Space (close) and Ctrl+Z (undo) work only while VoxMark has focus.\n\n" +
             (refused.Count == 0
                 ? "Refused at the last recording: none"
                 : "Refused at the last recording: " + string.Join(", ", refused));
