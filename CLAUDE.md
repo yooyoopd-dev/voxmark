@@ -695,6 +695,13 @@ common way it tries to. Three rules hold this together, all in
   clocks in this file (`_lastBufferAt`, `_lastWriterRetry`) answer "is the
   hardware alive?" and nothing else.
 
+**System audio (WASAPI loopback) is opened on a thread-pool thread and
+disposed off the UI thread** (`AudioDevices.OpenLoopback` / `Close`, #62).
+Built on WPF's STA thread, NAudio's capture thread reads its COM objects
+through the UI thread, and `Dispose` joining that thread from the UI froze
+the app the moment Setup's meter reopened or switched the device. Don't
+"simplify" it back to a plain `new WasapiLoopbackCapture()` on the UI thread.
+
 `TranscriptionService.Push` re-stretches a buffer whose rate changed back to
 the rate the pipeline started at, because its whole timebase is
 `framesConsumed ÷ sourceSampleRate` — a drifting transcript clock would be
