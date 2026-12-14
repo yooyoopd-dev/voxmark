@@ -264,7 +264,7 @@ public sealed class RecordingWindow : ShellWindow
             _transcriptRow = BuildTranscriptRow();
             try
             {
-                _transcriptStore = new TranscriptStore(session.TranscriptPath);
+                _transcriptStore = new TranscriptStore(session.LiveTranscriptPath);
             }
             catch (Exception)
             {
@@ -607,15 +607,17 @@ public sealed class RecordingWindow : ShellWindow
 
         _hotkeys.Attach(this);
         _hotkeys.Pressed += OnGlobalHotkey;
+        _hotkeys.ClosePressed += OnGlobalClose;
+        _hotkeys.UndoPressed += OnGlobalUndo;
         _hotkeys.Register(_session.Speakers.Select(s => s.Key));
-        if (_hotkeys.Failed.Count > 0)
+        RememberRefusedHotkeys();
+        if (_hotkeys.Failed.Count + _hotkeys.FailedActions.Count > 0)
         {
             // A silently unregistered hotkey looks identical to a missed
             // press, so it is named rather than swallowed (section 11).
             ShowNotice("Windows refused these global hotkeys — another app already holds them: " +
-                       string.Join(", ", _hotkeys.Failed.Select(k => k.GlobalLabel)) +
-                       ". The plain " + string.Join(", ", _hotkeys.Failed.Select(k => k.Label)) +
-                       " keys still mark while this window has focus.");
+                       string.Join(", ", _hotkeys.FailedLabels) +
+                       ". The plain keys still work while this window has focus.");
         }
 
         _timer.Start();
@@ -1246,6 +1248,40 @@ public sealed class RecordingWindow : ShellWindow
         ToggleSpeaker(speaker.SlotIndex, viaHotkey: true);
     }
 
+    /// <summary>Ctrl+Alt+Space: the same as Space with this window focused (#54).</summary>
+    private void OnGlobalClose()
+    {
+        if (_awaitingStopConfirm || _stopping) return;
+        var elapsed = _capture.ElapsedSeconds;
+        var result = _marking.CloseAll(elapsed);
+        if (result.ClosedSlot is not null) NoteBoundary(elapsed);
+        if (!IsActive) _toast.ShowMark(_session, result, elapsed);
+    }
+
+    /// <summary>Ctrl+Alt+Z: the same as Ctrl+Z with this window focused (#54).</summary>
+    private void OnGlobalUndo()
+    {
+        if (_awaitingStopConfirm || _stopping) return;
+        var undone = _marking.Undo();
+        if (!undone) _dock.ShowNotice("Nothing left to undo", false);
+        if (!IsActive) _toast.ShowInfo(undone ? "Undone" : "Nothing left to undo");
+    }
+
+    /// <summary>Keep the refused keys for Settings' Global shortcuts list.</summary>
+    private void RememberRefusedHotkeys()
+    {
+        try
+        {
+            var settings = AppSettingsStore.Load();
+            settings.RefusedHotkeys = _hotkeys.FailedLabels.ToList();
+            AppSettingsStore.Save(settings);
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not remember refused hotkeys: " + ex.Message);
+        }
+    }
+
     // ------------------------------------------------------------- keyboard
 
     /// <summary>
@@ -1334,8 +1370,11 @@ public sealed class RecordingWindow : ShellWindow
 
         var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
 
-        if (ctrl)
+        // Ctrl+Alt+digit is a global hotkey (#54); one Windows refused falls
+        // through to the digit handling below so it still marks here.
+        if (ctrl && !alt)
         {
             switch (e.Key)
             {
@@ -1828,6 +1867,6 @@ public sealed class RecordingWindow : ShellWindow
         // minimises instead; global hotkeys and the toast keep working.
         e.Cancel = true;
         WindowState = WindowState.Minimized;
-        if (!_awaitingStopConfirm) ShowNotice("Still recording in the background — Alt+1…0 keep marking. Press Esc here to stop.");
+        if (!_awaitingStopConfirm) ShowNotice("Still recording in the background — " + GlobalHotkeyService.Prefix + "1…0 keep marking. Press Esc here to stop.");
     }
 }

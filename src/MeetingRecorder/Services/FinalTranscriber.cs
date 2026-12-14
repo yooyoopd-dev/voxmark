@@ -153,7 +153,7 @@ public static class FinalTranscriber
             var description = WhisperRuntime.ShortModelName(model.Name) + " / " + (language.Length > 0 ? language : "en") +
                               " / " + WhisperRuntime.LoadedRuntimeLabel + (beam ? " / beam 5" : "") +
                               " / final pass, " + min.ToString("0") + "–" + max.ToString("0") + " s chunks";
-            session.TranscriptionDescription = description;
+            session.FinalTranscriptionDescription = description;
 
             var run = new Dictionary<string, object?>
             {

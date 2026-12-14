@@ -37,6 +37,7 @@ public sealed class ExportWindow : ShellWindow
     private CancellationTokenSource? _finalCancel;
     private readonly TextBlock _finalStatus = Ui.Wrap("", 12, Palette.TextMutedBrush);
     private Button? _finalButton;
+    private Button? _compareButton;
     private readonly Border _finalHost = new();
 #endif
     private Button? _settingsButton;
@@ -209,21 +210,10 @@ public sealed class ExportWindow : ShellWindow
     {
         try
         {
-            foreach (var part in _parts)
-            {
-                var markdown = MarkdownExporter.Build(_session, part, _parts.Count);
-                File.WriteAllText(_session.MarkdownPathOf(part), markdown, new UTF8Encoding(false));
-            }
-
-            // Plus one covering the whole meeting. The audio stays split —
-            // joining MP3s would mean re-encoding — but the record of who
-            // spoke when is one meeting's worth of information and reads far
-            // better as one file.
-            if (_parts.Count > 1)
-            {
-                File.WriteAllText(_session.CombinedMarkdownPath,
-                    MarkdownExporter.BuildCombined(_session, _parts), new UTF8Encoding(false));
-            }
+            // One per audio file, plus one covering the whole meeting when
+            // split, plus the _final set and _compare once a final pass has
+            // completed (#55).
+            MarkdownExporter.WriteAll(_session, _parts);
 
             _session.Completed = true;
             SessionStore.Save(_session);
@@ -400,7 +390,10 @@ public sealed class ExportWindow : ShellWindow
             editor.ShowDialog();
             if (!editor.Changed) return;
 
-            _session.Transcript = _session.Transcript.OrderBy(t => t.StartSeconds).ToList();
+            if (_session.HasFinal)
+                _session.FinalTranscript = _session.FinalTranscript.OrderBy(t => t.StartSeconds).ToList();
+            else
+                _session.Transcript = _session.Transcript.OrderBy(t => t.StartSeconds).ToList();
             BuildSummary();
             BuildCorrections();
             RefreshFiles("pending");
@@ -559,15 +552,21 @@ public sealed class ExportWindow : ShellWindow
             (_, _) => RunFinalPass());
         _finalButton.HorizontalAlignment = HorizontalAlignment.Left;
         _finalStatus.Text = TranscriptStore.IsComplete(_session.FinalTranscriptPath)
-            ? "A final transcript is already in use. Running again starts it over."
+            ? "A final transcript exists (_final.md). Running again starts it over."
             : "Decodes the MP3 again with long chunks cut at every mark — slower than live, more accurate. " +
-              "The live transcript is kept; the Markdown is rewritten when it finishes. Stopping is safe: " +
-              "the next run resumes.";
+              "Writes _final.md and _compare.md beside the live Markdown, which stays as it is. Stopping is " +
+              "safe: the next run resumes.";
 
         if (mode == "auto" && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
             Dispatcher.InvokeAsync(RunFinalPass, DispatcherPriority.ApplicationIdle);
 
-        var card = Ui.Card(Ui.Vertical(10, Ui.Section("Final pass"), _finalStatus, _finalButton), new Thickness(15));
+        _compareButton = Ui.MakeButton("Compare live vs final…", null, "ChipButton",
+            (_, _) => new CompareWindow(_session) { Owner = this }.ShowDialog());
+        _compareButton.Margin = new Thickness(8, 0, 0, 0);
+        _compareButton.Visibility = _session.HasFinal ? Visibility.Visible : Visibility.Collapsed;
+
+        var card = Ui.Card(Ui.Vertical(10, Ui.Section("Final pass"), _finalStatus,
+            Ui.Horizontal(0, _finalButton, _compareButton)), new Thickness(15));
         card.Margin = new Thickness(0, 12, 0, 0);
         return card;
     }
@@ -601,12 +600,15 @@ public sealed class ExportWindow : ShellWindow
                 return;
             }
 
-            _session.Transcript = TranscriptStore.Replay(_session.TranscriptPath);
+            _session.LoadTranscripts();
+            if (_compareButton is not null) _compareButton.Visibility = Visibility.Visible;
             BuildSummary();
             BuildCorrections();
             RefreshFiles("pending");
             WriteMarkdown();
-            _finalStatus.Text = "Final transcript written and the Markdown replaced. The live one is kept in transcript.jsonl.";
+            _finalStatus.Text = "Final transcript written to " + Path.GetFileName(RecordingSession.FinalPathOf(_session.MarkdownPath)) +
+                                ", compared with the live one in " + Path.GetFileName(_session.CompareMarkdownPath) +
+                                ". The live Markdown is unchanged.";
             _finalStatus.Foreground = Palette.GoodBrush;
         }
         catch (Exception ex)

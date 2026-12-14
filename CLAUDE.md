@@ -198,8 +198,13 @@ Implemented, with the guide section each answers to:
   and the dock's undo notice. Adds no height.
 - **09 keyboard** — 1–9/0 and Shift+1…6, Space, Ctrl+Z/Ctrl+Y (unlimited,
   snapshot-based), Ctrl+P, Ctrl+E, Ctrl+N, ↑↓/Enter/Tab/←→, Esc; plus
-  **Alt+1…0 / Alt+Shift+1…6 global hotkeys** with the 2-second, focus-free
-  mini-bar toast, and refused registrations named in the header.
+  **Ctrl+Alt+1…0 / Ctrl+Alt+Shift+1…6 global hotkeys**, and Ctrl+Alt+Space
+  (close the open mark) and Ctrl+Alt+Z (undo) (#54), with the 2-second,
+  focus-free mini-bar toast, and refused registrations named in the header
+  and kept for Settings' **Global shortcuts** card. Ctrl+Alt is the default
+  because Alt+digit is often another app's and Alt+Shift is the Windows
+  input-language switch; `AppSettingsStore.HotkeyModifier` = `alt` brings
+  the older Alt+digit scheme back for the marking keys only.
 - **10 output contract** — unchanged in shape; see below.
 - **11 non-negotiables** — `marks.jsonl` fsync'd per operation, sleep and
   display-off inhibited, device-unplugged fallback that keeps recording and
@@ -276,11 +281,6 @@ list and the sections it touches as each issue lands.
   final pass below; live corrections offered as dictionary rules first.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
-- **#54–#55** — [`docs/live-and-final-pass-plan.md`](docs/live-and-final-pass-plan.md)
-  (#50–#53 are built): Ctrl+Alt global hotkeys
-  plus close/undo, listed in Settings (#54), and `{base}_final.md` plus a
-  live-vs-final `{base}_compare.md` and compare window, with `{base}.md`
-  staying the live record (#55).
 
 ## Speech recognition
 
@@ -523,9 +523,18 @@ again after Stop — the live processor is already disposed — with chunks of
 24–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
 `transcript.final.jsonl`. Each chunk ends with an `{"op":"chunk"}` line, so a
 stopped pass is trimmed back to its last whole chunk and resumes; a
-`{"op":"complete"}` line makes `RecordingSession.TranscriptPath` prefer it,
-which is how export, review and edits follow it. `transcript.jsonl` is never
-touched. Offered on the export screen when Settings' `FinalPass` is `ask`,
+`{"op":"complete"}` line sets `RecordingSession.HasFinal`. `transcript.jsonl`
+is never touched. Since #55 the two stay separate: `{base}.md` is always the
+live transcript, the final one writes `{base}_final.md` (`_final_full.md`
+and per-part `_final` files when split, `transcription:` from
+`FinalTranscriptionDescription`), and `{base}_compare.md` lists each final
+chunk with its `live:` and `final:` words (`TranscriptDiff`, struck = only
+live, bold = only final). `MarkdownExporter.WriteAll` writes the whole set,
+for the export screen and the Library's Finish export alike. Review edits go
+to the final journal once one exists (`TranscriptPath`, `ReviewTranscript`),
+so they reach `_final.md` only. `CompareWindow` shows the same comparison
+side by side, from the Final pass card and the Library row; it names no
+Whisper.net type, so Lite opens it. Offered on the export screen when Settings' `FinalPass` is `ask`,
 started by itself on `auto`. `Documents\VoxMark\retranscribe.json` overrides
 model, chunk lengths, beam, prompt, context, temperature and label for test
 runs (and shows a "Test transcription" button); `nst` is read and ignored,
@@ -731,6 +740,10 @@ in the file. A session with no transcript — every Lite export — keeps the
 `## Speaker segments` and `## Gaps` tables, which are then all it has to say.
 `transcription:` and `transcript_coverage:` are appended to the front matter
 only when there is a transcript.
+
+A session with a completed final pass also gets `{base}_final.md` (same
+contract, the final transcript) and `{base}_compare.md`; see "Final pass"
+above. `{base}.md` stays the live record.
 
 A split session also gets **one further Markdown covering the whole
 meeting**, `{base}_full.md`, written by `MarkdownExporter.BuildCombined`. The

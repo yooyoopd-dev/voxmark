@@ -164,7 +164,7 @@ public sealed class RosterRow : Border
 
         _keyCell.Content = new TextBlock
         {
-            Text = Speaker.Key.GlobalLabel,
+            Text = Services.GlobalHotkeyService.LabelFor(Speaker.Key),
             FontFamily = Ui.MonoFont,
             FontSize = 11.5,
             Foreground = Speaker.IsAbsent ? Palette.TextMutedBrush : Palette.AccentTextStrongBrush,

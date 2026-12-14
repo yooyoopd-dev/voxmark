@@ -50,6 +50,15 @@ public static class AppSettingsStore
         /// habit of the person at this PC, not a property of a meeting.
         /// </summary>
         public bool TranscriptStripExpanded { get; set; }
+
+        /// <summary>
+        /// Global marking hotkeys (#54): <c>ctrl-alt</c> (Ctrl+Alt+digit, the
+        /// default) or <c>alt</c> (Alt+digit, the pre-v1.5.4 scheme).
+        /// </summary>
+        public string HotkeyModifier { get; set; } = "ctrl-alt";
+
+        /// <summary>Global hotkeys Windows refused at the last recording, for Settings.</summary>
+        public List<string> RefusedHotkeys { get; set; } = new();
     }
 
     private static string Path => System.IO.Path.Combine(
