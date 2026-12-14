@@ -53,7 +53,7 @@ public class SegmentGateTests
         Assert.Null(Text(gate, "we will ship on friday", 3, 5));
         Assert.Equal(1, gate.Repeated);
         Assert.Null(Text(gate, "We will ship on Friday.", 14, 16)); // inside the 30 s wide window (#50)
-        Assert.NotNull(Text(gate, "We will ship on Friday.", 50, 52)); // outside it
+        Assert.NotNull(Text(gate, "We will ship on Friday.", 0, 2, chunkStart: 50)); // outside it
     }
 
     [Fact]
