@@ -10,8 +10,8 @@
 | 2 | #51 | bug | 자막 직접 수정 칸에 테두리가 생김 | v1.5.3 |
 | 3 | #52 | enhancement | 녹음화면 이름 수정에서 서브타이틀도 수정 | v1.5.3 |
 | 4 | #53 | enhancement | Finishing 화면에서 Settings 열기 | v1.5.3 |
-| 5 | #54 | enhancement | 전역 단축키 재정리와 Settings 안내 | v1.6.0 |
-| 6 | #55 | enhancement | 다시 인식 결과를 `_final.md`로 쓰고, 실시간 결과와 비교 | v1.6.0 |
+| 5 | #54 | enhancement | 전역 단축키 재정리와 Settings 안내 | v1.5.4 |
+| 6 | #55 | enhancement | 다시 인식 결과를 `_final.md`로 쓰고, 실시간 결과와 비교 | v1.5.4 |
 
 ## 사용자 결정 사항
 - 단축키는 권장안(Ctrl+Alt 방식)을 기본값으로 함. 예전 Alt 방식은 Settings에서 고를 수 있게 남김.
