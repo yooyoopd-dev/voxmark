@@ -170,13 +170,13 @@ public sealed class TranscriptEditorWindow : ShellWindow
         _lines.Children.Clear();
         _rows.Clear();
 
-        if (_session.Transcript.Count == 0)
+        if (_session.ReviewTranscript.Count == 0)
         {
             _lines.Children.Add(Ui.Text("No speech was recognised in this session.", 13, Palette.TextMutedBrush));
             return;
         }
 
-        foreach (var segment in _session.Transcript.OrderBy(s => s.StartSeconds))
+        foreach (var segment in _session.ReviewTranscript.OrderBy(s => s.StartSeconds))
         {
             if (segment.Text.Trim().Length == 0) continue;
             AddRow(segment);
@@ -353,7 +353,7 @@ public sealed class TranscriptEditorWindow : ShellWindow
         if (ReferenceEquals(_editing, row)) EndEdit(row, null);
         if (!Remove(row)) return;
 
-        _session.Transcript.Remove(row.Segment);
+        _session.ReviewTranscript.Remove(row.Segment);
         Journal(() => _store?.AppendDelete(row.Segment));
         RefreshCount();
         Say("Struck out the line at " + Ui.Clock(row.Segment.StartSeconds) + ".");
@@ -373,7 +373,7 @@ public sealed class TranscriptEditorWindow : ShellWindow
         above.TextLabel.Text = joined;
 
         Remove(row);
-        _session.Transcript.Remove(row.Segment);
+        _session.ReviewTranscript.Remove(row.Segment);
         Journal(() =>
         {
             _store?.AppendEdit(above.Segment);
@@ -477,7 +477,7 @@ public sealed class TranscriptEditorWindow : ShellWindow
 
     private void RefreshCount()
     {
-        var words = TranscriptMapper.WordCount(_session.Transcript);
+        var words = TranscriptMapper.WordCount(_session.ReviewTranscript);
         _count.Text = _rows.Count.ToString("N0") + " lines · " + words.ToString("N0") + " words";
     }
 

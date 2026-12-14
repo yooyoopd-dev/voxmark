@@ -211,6 +211,28 @@ public sealed class TranscriptStore : IDisposable
     }
 
         /// <summary>Read a transcript back. A half-written last line is what a crash leaves; it is skipped.</summary>
+    /// <summary>The final pass's chunk windows, in file order (#55).</summary>
+    public static List<(double Start, double End)> ReadChunks(string path)
+    {
+        var chunks = new List<(double, double)>();
+        try
+        {
+            if (!File.Exists(path)) return chunks;
+            foreach (var line in File.ReadLines(path))
+            {
+                if (!line.StartsWith("{\"op\":\"chunk\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    chunks.Add((doc.RootElement.GetProperty("start").GetDouble(), doc.RootElement.GetProperty("end").GetDouble()));
+                }
+                catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
+        return chunks;
+    }
+
     public static List<TranscriptSegment> Replay(string path)
     {
         var segments = new List<TranscriptSegment>();

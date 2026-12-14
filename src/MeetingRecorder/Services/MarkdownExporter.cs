@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 using MeetingRecorder.Models;
 
@@ -22,6 +23,84 @@ public static class MarkdownExporter
     /// </summary>
     public static string ToolVersion =>
         BuildProfile.Version.Length > 0 ? "VoxMark " + BuildProfile.Version : "VoxMark";
+
+    /// <summary>
+    /// Write every Markdown for a session: <c>{base}.md</c> (and per-part,
+    /// <c>_full</c>) from the live transcript always, and once a final pass
+    /// has completed the same set with <c>_final</c> from its transcript plus
+    /// <c>{base}_compare.md</c> (#55). UTF-8, LF, no BOM.
+    /// </summary>
+    public static void WriteAll(RecordingSession session, IReadOnlyList<AudioPart> parts)
+    {
+        var utf8 = new UTF8Encoding(false);
+        foreach (var part in parts)
+            File.WriteAllText(session.MarkdownPathOf(part), Build(session, part, parts.Count), utf8);
+        if (parts.Count > 1)
+            File.WriteAllText(session.CombinedMarkdownPath, BuildCombined(session, parts), utf8);
+
+        if (!session.HasFinal || session.FinalTranscript.Count == 0) return;
+
+        // The same contract, built from the other transcript. Swapped in and
+        // back rather than threading a second list through every builder.
+        var live = session.Transcript;
+        var liveDescription = session.TranscriptionDescription;
+        try
+        {
+            session.Transcript = session.FinalTranscript;
+            if (session.FinalTranscriptionDescription.Length > 0)
+                session.TranscriptionDescription = session.FinalTranscriptionDescription;
+
+            foreach (var part in parts)
+                File.WriteAllText(RecordingSession.FinalPathOf(session.MarkdownPathOf(part)),
+                    Build(session, part, parts.Count), utf8);
+            if (parts.Count > 1)
+                File.WriteAllText(session.CombinedFinalMarkdownPath, BuildCombined(session, parts), utf8);
+        }
+        finally
+        {
+            session.Transcript = live;
+            session.TranscriptionDescription = liveDescription;
+        }
+
+        File.WriteAllText(session.CompareMarkdownPath,
+            TranscriptDiff.BuildCompare(session.Title, CompareChunks(session),
+                session.Transcript.Count, session.FinalTranscript.Count), utf8);
+    }
+
+    /// <summary>
+    /// The final pass's chunks with the live and final words inside each, and
+    /// the speaker whose mark covers most of it.
+    /// </summary>
+    public static List<TranscriptDiff.Chunk> CompareChunks(RecordingSession session)
+    {
+        var windows = TranscriptStore.ReadChunks(session.FinalTranscriptPath);
+        if (windows.Count == 0)
+        {
+            var end = Math.Max(session.AudioDurationSeconds,
+                session.FinalTranscript.Concat(session.Transcript).Select(t => t.EndSeconds).DefaultIfEmpty(0).Max());
+            windows.Add((0, end));
+        }
+
+        string Text(IEnumerable<TranscriptSegment> segments, double start, double end) => string.Join(" ",
+            segments.Where(t => t.StartSeconds >= start && t.StartSeconds < end)
+                .OrderBy(t => t.StartSeconds).Select(t => t.Text.Trim()));
+
+        var chunks = new List<TranscriptDiff.Chunk>();
+        foreach (var (start, end) in windows.OrderBy(w => w.Start))
+        {
+            var mark = session.Marks
+                .Select(m => (Mark: m, Overlap: Math.Min(m.EndSeconds, end) - Math.Max(m.StartSeconds, start)))
+                .Where(x => x.Overlap > 0)
+                .OrderByDescending(x => x.Overlap)
+                .Select(x => x.Mark)
+                .FirstOrDefault();
+            var speaker = mark is null ? null : session.SpeakerForSlot(mark.SpeakerSlot);
+            var label = speaker is null ? "unmarked" : "S" + (speaker.SlotIndex + 1) + " · " + speaker.Name;
+            chunks.Add(new TranscriptDiff.Chunk(start, end, label,
+                Text(session.Transcript, start, end), Text(session.FinalTranscript, start, end)));
+        }
+        return chunks;
+    }
 
     /// <summary>The Markdown for a whole, unsplit session.</summary>
     public static string Build(RecordingSession session)

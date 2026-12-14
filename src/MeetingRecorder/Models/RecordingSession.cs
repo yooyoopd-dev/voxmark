@@ -81,6 +81,33 @@ public sealed class RecordingSession
     /// </summary>
     [JsonIgnore] public List<TranscriptSegment> Transcript { get; set; } = new();
 
+    /// <summary>
+    /// The final pass's transcript (#55), empty until one has completed. The
+    /// live <see cref="Transcript"/> always writes <c>{base}.md</c>; this one
+    /// writes <c>{base}_final.md</c>.
+    /// </summary>
+    [JsonIgnore] public List<TranscriptSegment> FinalTranscript { get; set; } = new();
+
+    /// <summary>What the final pass ran with; <see cref="TranscriptionDescription"/> stays the live one.</summary>
+    public string FinalTranscriptionDescription { get; set; } = "";
+
+    /// <summary>True once a final pass has completed.</summary>
+    [JsonIgnore] public bool HasFinal => Services.TranscriptStore.IsComplete(FinalTranscriptPath);
+
+    /// <summary>
+    /// The transcript the review window edits: the final one when it exists,
+    /// so those corrections reach <c>_final.md</c> only — the same journal
+    /// <see cref="TranscriptPath"/> names.
+    /// </summary>
+    [JsonIgnore] public List<TranscriptSegment> ReviewTranscript => HasFinal ? FinalTranscript : Transcript;
+
+    /// <summary>Load both transcripts from their journals.</summary>
+    public void LoadTranscripts()
+    {
+        Transcript = Services.TranscriptStore.Replay(LiveTranscriptPath);
+        FinalTranscript = HasFinal ? Services.TranscriptStore.Replay(FinalTranscriptPath) : new();
+    }
+
     /// <summary>False until the export pass has written the Markdown; drives the library's recovery row.</summary>
     public bool Completed { get; set; }
 
@@ -137,6 +164,17 @@ public sealed class RecordingSession
     /// only stem available is part 1's own file name, and it has to have its
     /// "_partNN" taken back off to name the set rather than one member of it.
     /// </summary>
+    /// <summary><c>meeting.md</c> → <c>meeting_final.md</c> (#55).</summary>
+    public static string FinalPathOf(string markdownPath) =>
+        Path.Combine(Path.GetDirectoryName(markdownPath) ?? "",
+            Path.GetFileNameWithoutExtension(markdownPath) + "_final.md");
+
+    /// <summary>The split session's whole-meeting final Markdown.</summary>
+    [JsonIgnore] public string CombinedFinalMarkdownPath => Path.Combine(SessionFolder, CombinedStem() + "_final_full.md");
+
+    /// <summary>Live against final, chunk by chunk (#55).</summary>
+    [JsonIgnore] public string CompareMarkdownPath => Path.Combine(SessionFolder, CombinedStem() + "_compare.md");
+
     private string CombinedStem()
     {
         if (AudioBaseName.Length > 0) return AudioBaseName;

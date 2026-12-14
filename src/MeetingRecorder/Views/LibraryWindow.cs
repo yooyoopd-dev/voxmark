@@ -312,6 +312,13 @@ public sealed class LibraryWindow : ShellWindow
             autosave = open;
         }
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (!recovered && session.HasFinal)
+        {
+            // Live against the final pass (#55); opens in Lite as well.
+            var compare = Ui.MakeButton("Compare", null, "LinkButton", (_, _) => OpenCompare(session));
+            compare.Margin = new Thickness(0, 0, 10, 0);
+            actions.Children.Add(compare);
+        }
         actions.Children.Add(autosave);
         actions.Children.Add(action);
 
@@ -340,6 +347,18 @@ public sealed class LibraryWindow : ShellWindow
             if (!recovered) OpenFolder(session.SessionFolder);
         };
         return card;
+    }
+
+    private void OpenCompare(RecordingSession session)
+    {
+        try
+        {
+            new CompareWindow(session) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("The compare window could not be opened: " + ex.Message);
+        }
     }
 
     private static void OpenFile(string path)
@@ -419,25 +438,11 @@ public sealed class LibraryWindow : ShellWindow
             session.Completed = true;
 
             // A recovered session may have rolled through several MP3s, so it
-            // gets the same one-Markdown-per-file treatment as a clean stop.
+            // gets the same one-Markdown-per-file treatment as a clean stop,
+            // and the _final set when a final pass completed (#55).
             var parts = session.EffectiveParts();
             if (parts.Count > 0) parts[^1].EndSeconds = Math.Max(parts[^1].EndSeconds, duration);
-            foreach (var part in parts)
-            {
-                File.WriteAllText(
-                    session.MarkdownPathOf(part),
-                    MarkdownExporter.Build(session, part, parts.Count),
-                    new System.Text.UTF8Encoding(false));
-            }
-
-            // And the whole-session document, exactly as a clean stop writes it.
-            if (parts.Count > 1)
-            {
-                File.WriteAllText(
-                    session.CombinedMarkdownPath,
-                    MarkdownExporter.BuildCombined(session, parts),
-                    new System.Text.UTF8Encoding(false));
-            }
+            MarkdownExporter.WriteAll(session, parts);
             SessionStore.Save(session);
 
             var export = new ExportWindow(session, alreadyWritten: true);

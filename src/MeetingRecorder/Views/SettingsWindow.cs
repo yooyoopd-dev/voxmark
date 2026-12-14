@@ -31,6 +31,8 @@ public sealed class SettingsWindow : ShellWindow
     private readonly TextBlock _status;
     private readonly Dropdown _offset;
     private readonly Dropdown _bitrate;
+    private readonly Dropdown _hotkeyScheme;
+    private readonly TextBlock _hotkeyTable;
     private readonly TextBox _log;
 
 #if !VOXMARK_LITE
@@ -208,6 +210,24 @@ public sealed class SettingsWindow : ShellWindow
         Closing += (_, _) => SaveDictionary();
 #endif
 
+        _hotkeyScheme = new Dropdown("ChipButton") { MinHeight = 26, PopupMinWidth = 200 };
+        _hotkeyScheme.SetItems(new (string, object)[]
+        {
+            ("Ctrl+Alt+digit", "ctrl-alt"), ("Alt+digit (older)", "alt"),
+        });
+        _hotkeyScheme.SelectionChanged += value =>
+        {
+            if (value is string scheme)
+            {
+                Store(s => s.HotkeyModifier = scheme);
+                RefreshHotkeyTable();
+            }
+        };
+        _hotkeyScheme.Select(settings.HotkeyModifier == "alt" ? "alt" : "ctrl-alt");
+        _hotkeyScheme.DisplayText = settings.HotkeyModifier == "alt" ? "Alt+digit (older)" : "Ctrl+Alt+digit";
+        _hotkeyTable = Ui.Mono("", 12, Palette.TextBodyBrush);
+        RefreshHotkeyTable();
+
         _offset.Select(settings.MarkStartOffsetSeconds);
         _offset.DisplayText = "−" + settings.MarkStartOffsetSeconds.ToString("0.0") + " s";
         _bitrate.Select(settings.Mp3BitrateKbps);
@@ -278,6 +298,8 @@ public sealed class SettingsWindow : ShellWindow
             SaveLocationCard(),
             Heading("Recording defaults"),
             DefaultsCard(),
+            Heading("Global shortcuts"),
+            HotkeysCard(),
         };
 
 #if !VOXMARK_LITE
@@ -334,6 +356,37 @@ public sealed class SettingsWindow : ShellWindow
         note.Margin = new Thickness(0, 10, 0, 0);
 
         return Card(Ui.Vertical(0, Pad(offsetRow), Ui.Rule(), Pad(bitrateRow), note));
+    }
+
+    private UIElement HotkeysCard()
+    {
+        var schemeRow = Ui.Columns(1,
+            Ui.Text("Marking keys", 13.5, Palette.TextBrush),
+            Ui.Filler(),
+            _hotkeyScheme);
+
+        var note = Ui.Wrap(
+            "These work while another app has focus, during a recording. Alt+digit is often taken " +
+            "by other apps and Alt+Shift switches the Windows input language, so Ctrl+Alt is the " +
+            "default. A change applies from the next recording.",
+            11.5, Palette.TextMutedBrush);
+        note.Margin = new Thickness(0, 10, 0, 0);
+
+        return Card(Ui.Vertical(0, Pad(schemeRow), Ui.Rule(), Pad(_hotkeyTable), note));
+    }
+
+    private void RefreshHotkeyTable()
+    {
+        var prefix = GlobalHotkeyService.Prefix;
+        var refused = AppSettingsStore.Load().RefusedHotkeys;
+        _hotkeyTable.Text =
+            "Speakers 1–10      " + prefix + "1 … " + prefix + "0\n" +
+            "Speakers 11–16     " + prefix + "Shift+1 … 6\n" +
+            "Close current mark " + GlobalHotkeyService.CloseLabel + "\n" +
+            "Undo               " + GlobalHotkeyService.UndoLabel + "\n\n" +
+            (refused.Count == 0
+                ? "Refused at the last recording: none"
+                : "Refused at the last recording: " + string.Join(", ", refused));
     }
 
 #if !VOXMARK_LITE

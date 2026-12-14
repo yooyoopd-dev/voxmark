@@ -253,6 +253,31 @@ public sealed class ToastWindow : Window
         _dismiss.Start();
     }
 
+    /// <summary>A one-line toast for a global close/undo (#54).</summary>
+    public void ShowInfo(string headline)
+    {
+        _headline.Text = headline;
+        _headline.Foreground = Palette.TextBrush;
+        _detail.Text = "";
+        HighlightKey(null);
+
+        _dismiss.Stop();
+        if (!_hasBeenShown)
+        {
+            _hasBeenShown = true;
+            Show();
+        }
+        Visibility = Visibility.Visible;
+        BeginAnimation(OpacityProperty, null);
+        Opacity = 1;
+        Reposition();
+
+        _progress.BeginAnimation(WidthProperty, null);
+        _progress.Width = Width;
+        _progress.BeginAnimation(WidthProperty, new DoubleAnimation(Width, 0, TimeSpan.FromSeconds(2)));
+        _dismiss.Start();
+    }
+
     private void HighlightKey(int? slot)
     {
         foreach (var child in _keys.Children)

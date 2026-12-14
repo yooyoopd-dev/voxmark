@@ -19,10 +19,6 @@ public readonly record struct MarkKey(int Digit, bool Shift)
     [JsonIgnore]
     public string Label => Shift ? "⇧" + Digit.ToString() : Digit.ToString();
 
-    /// <summary>The matching global hotkey, section 09: Alt+1…0 / Alt+Shift+1…6.</summary>
-    [JsonIgnore]
-    public string GlobalLabel => Shift ? "Alt+Shift+" + Digit.ToString() : "Alt+" + Digit.ToString();
-
     [JsonIgnore]
     public bool IsValid => Digit is >= 0 and <= 9 && (!Shift || Digit is >= 1 and <= MaxShiftDigit);
 
