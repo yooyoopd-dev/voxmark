@@ -274,6 +274,13 @@ list and the sections it touches as each issue lands.
   final pass below; live corrections offered as dictionary rules first.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
+- **#50–#55** — [`docs/live-and-final-pass-plan.md`](docs/live-and-final-pass-plan.md):
+  collapse in-line repeat loops and widen the repeat check (#50), borderless
+  transcript edit field (#51), subtitle in the recording-screen edit card
+  (#52), Settings from the Finishing screen (#53), Ctrl+Alt global hotkeys
+  plus close/undo, listed in Settings (#54), and `{base}_final.md` plus a
+  live-vs-final `{base}_compare.md` and compare window, with `{base}.md`
+  staying the live record (#55).
 
 ## Speech recognition
 
