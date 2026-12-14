@@ -190,6 +190,36 @@ public static class AudioDevices
         try { device.Dispose(); } catch (Exception) { }
     }
 
+    /// <summary>
+    /// Stop and release any device on the thread pool, for the Setup meter
+    /// (#64): <c>waveInReset</c> and <c>waveInClose</c> can block inside a
+    /// driver, and on the UI thread that is a frozen app.
+    /// </summary>
+    public static Task CloseInBackground(IWaveIn device) => Task.Run(() =>
+    {
+        try { device.StopRecording(); } catch (Exception) { }
+        try { device.Dispose(); } catch (Exception) { }
+    });
+
+    /// <summary>
+    /// <see cref="List"/> on the thread pool, or null when Windows audio did
+    /// not answer within <paramref name="timeout"/> (#64).
+    /// </summary>
+    public static async Task<IReadOnlyList<(int Id, string Name)>?> ListAsync(TimeSpan timeout)
+    {
+        AppPaths.Trace("Input check: listing devices");
+        var list = Task.Run(List);
+        if (await Task.WhenAny(list, Task.Delay(timeout)) != list)
+        {
+            AppPaths.Trace("Input check: device list did not return within " + timeout.TotalSeconds + " s");
+            return null;
+        }
+
+        var devices = await list;
+        AppPaths.Trace("Input check: " + devices.Count + " devices");
+        return devices;
+    }
+
     private static string DefaultName()
     {
         try

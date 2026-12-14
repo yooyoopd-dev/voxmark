@@ -181,7 +181,9 @@ public sealed class AudioCaptureService : IDisposable
 
         // Opened before the encoder exists, because which format the driver
         // accepts decides what the encoder has to be built for.
+        AppPaths.Trace("Recording: opening device " + deviceNumber);
         _waveIn = AudioDevices.OpenAndStart(deviceNumber, out var name, out var format);
+        AppPaths.Trace("Recording: device " + deviceNumber + " open");
         DeviceName = name;
         _writerFormat = format;
         FormatDescription = Describe(format, _bitrateKbps);
