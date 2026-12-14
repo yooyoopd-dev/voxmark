@@ -203,7 +203,8 @@ public sealed class SetupWindow : ShellWindow
         SetBody(BuildBody());
 
         RefreshEchoes();
-        LoadDevices();
+        _device.DisplayText = "Looking for inputs…";
+        _device.IsEnabled = false;
         LoadPresets();
         SeedRoster();
         UpdateFolderPreview();
@@ -214,11 +215,14 @@ public sealed class SetupWindow : ShellWindow
         _meter.LevelChanged += OnLevel;
         _title.TextChanged += (_, _) => UpdateFolderPreview();
 
-        Loaded += (_, _) =>
+        // Devices are listed and opened only once the window is up, and off
+        // the UI thread (#64): a driver that hangs must not take Setup with it.
+        Loaded += async (_, _) =>
         {
-            StartMeter();
             _title.Focus();
             _title.SelectAll();
+            await LoadDevicesAsync();
+            StartMeter();
         };
         _meterWatchdog.Tick += (_, _) => CheckMeter();
         Closed += (_, _) =>
@@ -760,38 +764,68 @@ public sealed class SetupWindow : ShellWindow
 
     // ------------------------------------------------------------------ input
 
-    private void LoadDevices()
+    private static readonly TimeSpan DeviceListTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MeterOpenTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>True while the list is being filled, so selecting the default does not open it twice.</summary>
+    private bool _fillingDevices;
+
+    private async Task LoadDevicesAsync()
     {
         _devices.Clear();
+        IReadOnlyList<(int Id, string Name)>? found = null;
         try
         {
-            _devices.AddRange(AudioCaptureService.GetInputDevices());
+            found = await AudioDevices.ListAsync(DeviceListTimeout);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Enumeration can fail on a machine with no audio stack at all.
+            AppPaths.Trace("Input check: listing devices failed: " + ex.Message);
+            found = Array.Empty<(int, string)>();
         }
 
-        if (_devices.Count == 0)
+        if (found is null)
         {
-            _device.DisplayText = "No input device found";
-            _device.IsEnabled = false;
+            _device.DisplayText = "Windows audio did not answer";
+            _levelStatus.Text = "Windows audio did not answer — check Sound settings or reconnect the " +
+                                "input, then reopen this screen";
+            _levelStatus.Foreground = Palette.RecBrush;
             return;
         }
 
-        _device.SetItems(_devices.Select(d => (d.Name, (object)d.Id)));
+        _devices.AddRange(found);
+        if (_devices.Count == 0)
+        {
+            _device.DisplayText = "No input device found";
+            return;
+        }
 
-        // Default to whatever Windows itself considers the input, not merely
-        // the first device it happens to enumerate.
-        var preferred = _devices.Any(d => d.Id == AudioDevices.DefaultDeviceNumber)
-            ? AudioDevices.DefaultDeviceNumber
-            : _devices[0].Id;
-        _device.Select(preferred);
+        _fillingDevices = true;
+        try
+        {
+            _device.SetItems(_devices.Select(d => (d.Name, (object)d.Id)));
+
+            // Default to whatever Windows itself considers the input, not merely
+            // the first device it happens to enumerate.
+            var preferred = _devices.Any(d => d.Id == AudioDevices.DefaultDeviceNumber)
+                ? AudioDevices.DefaultDeviceNumber
+                : _devices[0].Id;
+            _device.Select(preferred);
+            _device.IsEnabled = true;
+        }
+        finally
+        {
+            _fillingDevices = false;
+        }
     }
 
-    private void OnDeviceChanged() => StartMeter();
+    private void OnDeviceChanged()
+    {
+        if (!_fillingDevices) StartMeter();
+    }
 
-    private void StartMeter(bool isRetry = false)
+    private async void StartMeter(bool isRetry = false)
     {
         if (_device.SelectedValue is not int deviceId) return;
 
@@ -800,11 +834,13 @@ public sealed class SetupWindow : ShellWindow
         _lastSignalAt = DateTime.MinValue;
         if (!isRetry) _retriedMeter = false;
 
+        _levelStatus.Text = "Opening the device…";
+        _levelStatus.Foreground = Palette.TextMutedBrush;
+
         try
         {
-            _meter.Start(deviceId);
-            _levelStatus.Text = "Opening the device…";
-            _levelStatus.Foreground = Palette.TextMutedBrush;
+            // False: another device was picked, or the window closed, meanwhile.
+            if (!await _meter.StartAsync(deviceId, MeterOpenTimeout)) return;
             _meterWatchdog.Start();
         }
         catch (Exception ex)
@@ -1296,8 +1332,13 @@ public sealed class SetupWindow : ShellWindow
         Close();
     }
 
-    private void StartRecording()
+    /// <summary>Set once Start is pressed, so a second press cannot open a second recording.</summary>
+    private bool _starting;
+
+    private async void StartRecording()
     {
+        if (_starting) return;
+
         var speakers = _roster.Where(s => !string.IsNullOrWhiteSpace(s.Name)).ToList();
         if (speakers.Count == 0)
         {
@@ -1317,7 +1358,13 @@ public sealed class SetupWindow : ShellWindow
         // in roster order — the ids the operator will see all session.
         for (var i = 0; i < speakers.Count; i++) speakers[i].SlotIndex = i;
 
+        // The meter's device is closed off the UI thread; give it a moment to
+        // let go before the recorder opens the same input.
+        _starting = true;
+        _meterWatchdog.Stop();
         _meter.Dispose();
+        await Task.WhenAny(_meter.Closed, Task.Delay(2000));
+        AppPaths.Trace("Setup: starting the recording on device " + deviceId);
 
         var title = string.IsNullOrWhiteSpace(_title.Text) ? "New meeting" : _title.Text.Trim();
         var deviceName = _devices.FirstOrDefault(d => d.Id == deviceId).Name ?? "";
@@ -1340,6 +1387,7 @@ public sealed class SetupWindow : ShellWindow
             NoteFailure("Could not create the session folder under \"" + folder + "\"." +
                         (hint.Length > 0 ? "\n" + hint : "") +
                         "\nYou can pick a different folder under Settings → Save recordings to.", ex);
+            _starting = false;
             return;
         }
 

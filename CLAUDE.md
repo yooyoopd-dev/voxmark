@@ -701,6 +701,12 @@ Built on WPF's STA thread, NAudio's capture thread reads its COM objects
 through the UI thread, and `Dispose` joining that thread from the UI froze
 the app the moment Setup's meter reopened or switched the device. Don't
 "simplify" it back to a plain `new WasapiLoopbackCapture()` on the UI thread.
+More generally, **Setup never lists, opens or closes a device on the UI
+thread** (#64): `AudioDevices.ListAsync`, `InputLevelMeter.StartAsync` and
+`CloseInBackground` run on the thread pool with timeouts, the meter opens
+once (not on the selection and again on `Loaded`), and each step is written
+to `voxmark-crash.log` with `AppPaths.Trace`, because a driver that hangs
+leaves no other record once the app is force-closed.
 
 `TranscriptionService.Push` re-stretches a buffer whose rate changed back to
 the rate the pipeline started at, because its whole timebase is
