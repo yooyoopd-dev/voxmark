@@ -198,13 +198,15 @@ Implemented, with the guide section each answers to:
   and the dock's undo notice. Adds no height.
 - **09 keyboard** — 1–9/0 and Shift+1…6, Space, Ctrl+Z/Ctrl+Y (unlimited,
   snapshot-based), Ctrl+P, Ctrl+E, Ctrl+N, ↑↓/Enter/Tab/←→, Esc; plus
-  **Ctrl+Alt+1…0 / Ctrl+Alt+Shift+1…6 global hotkeys**, and Ctrl+Alt+Space
-  (close the open mark) and Ctrl+Alt+Z (undo) (#54), with the 2-second,
+  **Ctrl+Alt+1…0 / Ctrl+Alt+Shift+1…6 global hotkeys** (#54), with the 2-second,
   focus-free mini-bar toast, and refused registrations named in the header
   and kept for Settings' **Global shortcuts** card. Ctrl+Alt is the default
   because Alt+digit is often another app's and Alt+Shift is the Windows
   input-language switch; `AppSettingsStore.HotkeyModifier` = `alt` brings
-  the older Alt+digit scheme back for the marking keys only.
+  the older Alt+digit scheme back for the marking keys only. Close and undo
+  are **not** global (#59): v1.5.4's Ctrl+Alt+Space collided with other
+  apps, and a global key takes it from them for the whole meeting, so Space
+  and Ctrl+Z work only while VoxMark has focus. Don't add them back.
 - **10 output contract** — unchanged in shape; see below.
 - **11 non-negotiables** — `marks.jsonl` fsync'd per operation, sleep and
   display-off inhibited, device-unplugged fallback that keeps recording and

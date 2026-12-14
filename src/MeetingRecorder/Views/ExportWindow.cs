@@ -113,7 +113,7 @@ public sealed class ExportWindow : ShellWindow
 
         // Only offered when there are words to review: a button that opens an
         // empty list is a question the operator cannot answer.
-        var review = Ui.MakeButton("Review transcript…", null, "GhostButton", (_, _) => ReviewTranscript());
+        var review = Ui.MakeButton("Review transcript", null, "GhostButton", (_, _) => ReviewTranscript());
         review.MinHeight = 40;
         review.Margin = new Thickness(10, 0, 0, 0);
         review.Visibility = _session.Transcript.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -126,7 +126,7 @@ public sealed class ExportWindow : ShellWindow
         _settingsButton.MinHeight = 40;
         _settingsButton.Margin = new Thickness(10, 0, 0, 0);
 
-        var actions = Ui.Columns(3, openFolder, _copyButton, review, _settingsButton, Ui.Filler(), done);
+        var actions = Ui.Columns(4, openFolder, _copyButton, review, _settingsButton, Ui.Filler(), done);
         actions.Margin = new Thickness(0, 20, 0, 0);
 
         var content = new StackPanel();
@@ -560,13 +560,13 @@ public sealed class ExportWindow : ShellWindow
         if (mode == "auto" && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
             Dispatcher.InvokeAsync(RunFinalPass, DispatcherPriority.ApplicationIdle);
 
-        _compareButton = Ui.MakeButton("Compare live vs final…", null, "ChipButton",
+        _compareButton = Ui.MakeButton("Compare live vs final", null, "ChipButton",
             (_, _) => new CompareWindow(_session) { Owner = this }.ShowDialog());
         _compareButton.Margin = new Thickness(8, 0, 0, 0);
         _compareButton.Visibility = _session.HasFinal ? Visibility.Visible : Visibility.Collapsed;
 
         var card = Ui.Card(Ui.Vertical(10, Ui.Section("Final pass"), _finalStatus,
-            Ui.Horizontal(0, _finalButton, _compareButton)), new Thickness(15));
+            new WrapPanel { Children = { _finalButton, _compareButton } }), new Thickness(15));
         card.Margin = new Thickness(0, 12, 0, 0);
         return card;
     }

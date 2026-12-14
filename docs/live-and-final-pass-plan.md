@@ -80,8 +80,8 @@
   |---|---|
   | 화자 1–10 | Ctrl+Alt+1…0 |
   | 화자 11–16 | Ctrl+Alt+Shift+1…6 |
-  | 현재 마크 닫기 (Space와 같음) | Ctrl+Alt+Space |
-  | 되돌리기 | Ctrl+Alt+Z |
+
+  - v1.5.5(#59)에서 전역 닫기(Ctrl+Alt+Space)와 되돌리기(Ctrl+Alt+Z)는 뺌. 다른 앱과 충돌했음. Space와 Ctrl+Z는 VoxMark 창에 포커스가 있을 때만 동작함.
 
 - **설정 값:** `AppSettingsStore.HotkeyModifier`를 새로 둠. 값은 `ctrl-alt`(기본) 또는 `alt`(예전 방식)이고, 읽고-고치고-쓰기 규칙을 지킴.
 - **Settings에 "Global shortcuts" 영역을 새로 만듦:**
