@@ -47,8 +47,7 @@ public sealed class InputLevelMeter : IDisposable
         if (_waveIn is null) return;
 
         _waveIn.DataAvailable -= OnDataAvailable;
-        try { _waveIn.StopRecording(); } catch (Exception) { }
-        try { _waveIn.Dispose(); } catch (Exception) { }
+        AudioDevices.Close(_waveIn);
         _waveIn = null;
         _format = null;
     }

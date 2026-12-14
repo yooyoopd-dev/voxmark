@@ -334,8 +334,7 @@ public sealed class AudioCaptureService : IDisposable
         {
             _waveIn.DataAvailable -= OnDataAvailable;
             _waveIn.RecordingStopped -= OnRecordingStopped;
-            try { _waveIn.StopRecording(); } catch (Exception) { }
-            _waveIn.Dispose();
+            AudioDevices.Close(_waveIn);
             _waveIn = null;
         }
 
@@ -566,8 +565,7 @@ public sealed class AudioCaptureService : IDisposable
                 {
                     // Opening worked but adopting it did not; leave the
                     // device closed and let the watchdog come round again.
-                    try { device.StopRecording(); } catch (Exception) { }
-                    try { device.Dispose(); } catch (Exception) { }
+                    AudioDevices.Close(device);
                     continue;
                 }
 
@@ -600,8 +598,7 @@ public sealed class AudioCaptureService : IDisposable
 
         old.DataAvailable -= OnDataAvailable;
         old.RecordingStopped -= OnRecordingStopped;
-        try { old.StopRecording(); } catch (Exception) { }
-        try { old.Dispose(); } catch (Exception) { }
+        AudioDevices.Close(old);
     }
 
     /// <summary>

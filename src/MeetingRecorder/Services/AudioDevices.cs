@@ -87,10 +87,9 @@ public static class AudioDevices
     {
         if (deviceNumber == LoopbackDeviceNumber)
         {
-            var loopback = new WasapiLoopbackCapture();
+            var (loopback, loopbackFormat) = OpenLoopback();
             name = LoopbackName();
-            format = loopback.WaveFormat;
-            loopback.StartRecording();
+            format = loopbackFormat;
             return loopback;
         }
 
@@ -121,6 +120,74 @@ public static class AudioDevices
 
         throw refused ?? new InvalidOperationException(
             "\"" + name + "\" would not open in any supported format.");
+    }
+
+    /// <summary>How long the UI waits for system audio to open before giving up.</summary>
+    private static readonly TimeSpan LoopbackOpenTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// System audio is opened on a thread-pool (MTA) thread, never on the UI
+    /// thread (#62). NAudio's WASAPI capture creates its COM objects in the
+    /// constructor and reads them from its own MTA capture thread; built on
+    /// WPF's STA thread, every read is marshalled through the UI thread, and
+    /// the Join in <c>Dispose</c> then waits on a thread that is waiting on
+    /// the UI — the app freezes. Created in the MTA, nothing touches the UI.
+    /// </summary>
+    private static (IWaveIn Device, WaveFormat Format) OpenLoopback()
+    {
+        var open = Task.Run(() =>
+        {
+            var loopback = new WasapiLoopbackCapture();
+            try
+            {
+                var format = loopback.WaveFormat;
+                loopback.StartRecording();
+                return ((IWaveIn)loopback, format);
+            }
+            catch (Exception)
+            {
+                try { loopback.Dispose(); } catch (Exception) { }
+                throw;
+            }
+        });
+
+        try
+        {
+            if (!open.Wait(LoopbackOpenTimeout))
+            {
+                // Whatever it eventually opens is closed off the UI thread.
+                open.ContinueWith(t => Close(t.Result.Item1), TaskContinuationOptions.OnlyOnRanToCompletion);
+                AppPaths.Note("System audio did not open within " + LoopbackOpenTimeout.TotalSeconds + " s.");
+                throw new TimeoutException("System audio did not open — the playback device did not answer.");
+            }
+            return open.Result;
+        }
+        catch (AggregateException ex) when (ex.InnerException is not null)
+        {
+            AppPaths.Note("System audio would not open: " + ex.InnerException.Message);
+            throw ex.InnerException;
+        }
+    }
+
+    /// <summary>
+    /// Stop and release a device. A WASAPI capture is disposed on the thread
+    /// pool, because its Dispose joins the capture thread and the UI thread
+    /// must never wait on that (see <see cref="OpenLoopback"/>).
+    /// </summary>
+    public static void Close(IWaveIn device)
+    {
+        try { device.StopRecording(); } catch (Exception) { }
+
+        if (device is WasapiCapture)
+        {
+            Task.Run(() =>
+            {
+                try { device.Dispose(); } catch (Exception) { }
+            });
+            return;
+        }
+
+        try { device.Dispose(); } catch (Exception) { }
     }
 
     private static string DefaultName()
