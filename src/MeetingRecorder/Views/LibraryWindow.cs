@@ -319,6 +319,13 @@ public sealed class LibraryWindow : ShellWindow
             compare.Margin = new Thickness(0, 0, 10, 0);
             actions.Children.Add(compare);
         }
+        if (!recovered)
+        {
+            // The result screen again: re-transcribe, review, copy (#67).
+            var review = Ui.MakeButton("Review…", null, "ChipButton", (_, _) => OpenResult(session));
+            review.Margin = new Thickness(0, 0, 10, 0);
+            actions.Children.Add(review);
+        }
         actions.Children.Add(autosave);
         actions.Children.Add(action);
 
@@ -347,6 +354,19 @@ public sealed class LibraryWindow : ShellWindow
             if (!recovered) OpenFolder(session.SessionFolder);
         };
         return card;
+    }
+
+    private void OpenResult(RecordingSession session)
+    {
+        try
+        {
+            new ExportWindow(session, alreadyWritten: true, reopened: true).Show();
+            Close();
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("The meeting result could not be opened: " + ex);
+        }
     }
 
     private void OpenCompare(RecordingSession session)

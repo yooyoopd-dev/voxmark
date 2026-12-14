@@ -522,8 +522,20 @@ or `… / standard`). `FinalPass` is stored for #30 and does nothing yet.
 
 `FinalTranscriber` (Full only, the third file Lite removes) decodes the MP3s
 again after Stop — the live processor is already disposed — with chunks of
-24–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
-`transcript.final.jsonl`. Each chunk ends with an `{"op":"chunk"}` line, so a
+16–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
+`transcript.final.jsonl`. It is only more accurate than live if it uses a
+better model (#66): `FinalTranscriber.PlanFor` takes `retranscribe.json`'s
+model, then Settings' **Final pass model** (`FinalModelPath`), then the model
+the meeting itself used (`session.Options`, not today's Settings); an
+English-only final model is not used for a non-English meeting. It always uses
+beam 5 unless Accuracy is `fast`, skips silent chunks like live
+(`ChunkPlanner.IsSilent`), and shows a one-line run summary (model, engine,
+beam, chunks, filtered lines, RTF) on the card and in `final-run.json`. The
+16 s floor matters: the quietest cut is searched from 60 % of the window, and
+at 24–28 s that left four seconds to find a pause, so chunks were cut through
+words. The export window is titled **Meeting result** and the Library's
+**Review…** reopens it for a finished meeting (#67); reopened, it always offers
+the Final pass card (whatever `FinalPass` says) and never starts it by itself. Each chunk ends with an `{"op":"chunk"}` line, so a
 stopped pass is trimmed back to its last whole chunk and resumes; a
 `{"op":"complete"}` line sets `RecordingSession.HasFinal`. `transcript.jsonl`
 is never touched. Since #55 the two stay separate: `{base}.md` is always the

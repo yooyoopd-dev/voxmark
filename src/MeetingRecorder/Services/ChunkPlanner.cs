@@ -18,6 +18,23 @@ public static class ChunkPlanner
     public const double MinBoundaryChunkSeconds = 2.5;
 
     /// <summary>
+    /// A chunk whose loudest sample is under this (−60 dBFS) is a muted input
+    /// or digital silence, not a quiet room, and is not decoded: a silent
+    /// window is exactly where whisper invents text.
+    /// </summary>
+    public const float SilencePeak = 0.001f;
+
+    /// <summary>Is there nothing in this chunk at all? See <see cref="SilencePeak"/>.</summary>
+    public static bool IsSilent(ReadOnlySpan<float> chunk)
+    {
+        foreach (var sample in chunk)
+        {
+            if (Math.Abs(sample) >= SilencePeak) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// The first marked handover that falls inside the pending audio, as a
     /// sample count from the chunk's start — or null when none is in reach.
     /// Boundaries already behind the head, or closer to it than

@@ -42,10 +42,14 @@ public sealed class ExportWindow : ShellWindow
 #endif
     private Button? _settingsButton;
 
-    public ExportWindow(RecordingSession session, bool alreadyWritten)
-        : base("Finishing — " + session.Title, 760, 800)
+    /// <summary>Opened from the Library for a meeting that ended earlier, not straight after Stop.</summary>
+    private readonly bool _reopened;
+
+    public ExportWindow(RecordingSession session, bool alreadyWritten, bool reopened = false)
+        : base("Meeting result — " + session.Title, 760, 800)
     {
         _session = session;
+        _reopened = reopened;
         _parts = session.EffectiveParts();
         MinWidth = 620;
         MinHeight = 620;
@@ -72,10 +76,13 @@ public sealed class ExportWindow : ShellWindow
 
     private UIElement BuildBody()
     {
-        var heading = Ui.Text("Recording stopped · " + Ui.Clock(_session.AudioDurationSeconds), 22);
+        var heading = Ui.Text(_reopened
+            ? "Recorded " + _session.StartedAt.ToString("yyyy-MM-dd HH:mm") + " · " + Ui.Clock(_session.AudioDurationSeconds)
+            : "Recording stopped · " + Ui.Clock(_session.AudioDurationSeconds), 22);
 
-        var blurb = Ui.Wrap(
-            "Audio was written continuously during the meeting, so nothing is being re-encoded from scratch — " +
+        var blurb = Ui.Wrap(_reopened
+            ? "Files written when this meeting ended. Re-transcribe, review or copy them here."
+            : "Audio was written continuously during the meeting, so nothing is being re-encoded from scratch — " +
             "this is a finalise pass." +
             (_parts.Count > 1
                 ? " The recording was split into " + _parts.Count +
@@ -546,18 +553,35 @@ public sealed class ExportWindow : ShellWindow
         var mode = TranscriptionSettingsStore.Load().FinalPass;
         var testing = File.Exists(FinalTranscriber.OverridesPath);
         var recognised = _session.Transcript.Count > 0 || _session.TranscriptionDescription.Length > 0;
-        if (!testing && (!recognised || mode is not ("ask" or "auto"))) return null;
+        // Reopened from the Library, the operator came here on purpose: the
+        // card shows whatever Settings says about the moment after Stop.
+        if (!testing && (!recognised || (!_reopened && mode is not ("ask" or "auto")))) return null;
 
         _finalButton = Ui.MakeButton(testing ? "Test transcription" : "Re-transcribe now", null, "ChipButton",
             (_, _) => RunFinalPass());
         _finalButton.HorizontalAlignment = HorizontalAlignment.Left;
-        _finalStatus.Text = TranscriptStore.IsComplete(_session.FinalTranscriptPath)
-            ? "A final transcript exists (_final.md). Running again starts it over."
-            : "Decodes the MP3 again with long chunks cut at every mark — slower than live, more accurate. " +
-              "Writes _final.md and _compare.md beside the live Markdown, which stays as it is. Stopping is " +
-              "safe: the next run resumes.";
+        string modelLine;
+        try
+        {
+            var plan = FinalTranscriber.PlanFor(_session);
+            var name = plan.Model.Name.Length > 0 ? plan.Model.Name : "no model";
+            modelLine = (plan.Notice is null ? "" : plan.Notice + " ") + (plan.SeparateModel
+                ? "Uses " + name + ", the final pass model set in Settings."
+                : "Uses " + name + ", the same model as the live transcript — set a Final pass model in Settings " +
+                  "(e.g. a larger one) for a more accurate pass.");
+        }
+        catch (Exception ex)
+        {
+            modelLine = "";
+            AppPaths.Note("Final pass plan: " + ex.Message);
+        }
 
-        if (mode == "auto" && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
+        _finalStatus.Text = (TranscriptStore.IsComplete(_session.FinalTranscriptPath)
+            ? "A final transcript exists (_final.md). Running again starts it over. "
+            : "Decodes the MP3 again with long chunks cut at every mark. Writes _final.md and _compare.md beside " +
+              "the live Markdown, which stays as it is. Stopping is safe: the next run resumes. ") + modelLine;
+
+        if (mode == "auto" && !_reopened && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
             Dispatcher.InvokeAsync(RunFinalPass, DispatcherPriority.ApplicationIdle);
 
         _compareButton = Ui.MakeButton("Compare live vs final", null, "ChipButton",
@@ -590,10 +614,10 @@ public sealed class ExportWindow : ShellWindow
             if (_settingsButton is not null) _settingsButton.IsEnabled = false;
             _finalStatus.Foreground = Palette.TextMutedBrush;
 
-            var error = await Task.Run(() => FinalTranscriber.Run(_session,
+            var result = await Task.Run(() => FinalTranscriber.Run(_session,
                 text => Dispatcher.InvokeAsync(() => _finalStatus.Text = text), token));
 
-            if (error is not null)
+            if (result.Error is { } error)
             {
                 _finalStatus.Text = error;
                 _finalStatus.Foreground = Palette.WarnBrush;
@@ -608,7 +632,7 @@ public sealed class ExportWindow : ShellWindow
             WriteMarkdown();
             _finalStatus.Text = "Final transcript written to " + Path.GetFileName(RecordingSession.FinalPathOf(_session.MarkdownPath)) +
                                 ", compared with the live one in " + Path.GetFileName(_session.CompareMarkdownPath) +
-                                ". The live Markdown is unchanged.";
+                                ". The live Markdown is unchanged.\n" + result.Summary;
             _finalStatus.Foreground = Palette.GoodBrush;
         }
         catch (Exception ex)

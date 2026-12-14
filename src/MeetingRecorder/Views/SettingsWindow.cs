@@ -44,6 +44,7 @@ public sealed class SettingsWindow : ShellWindow
     private readonly Dropdown _engine;
     private readonly Dropdown _accuracy;
     private readonly TextBlock _englishModelName;
+    private readonly TextBlock _finalModelName = Ui.Mono("—", 12.5, Palette.TextBodyBrush);
     private readonly Dropdown _englishMode;
     private readonly Dropdown _finalPass;
     private readonly TextBox _vocabulary;
@@ -418,6 +419,22 @@ public sealed class SettingsWindow : ShellWindow
             Ui.Filler(),
             _englishMode);
 
+        var finalBrowse = Ui.MakeButton("Browse…", null, "ChipButton", (_, _) => BrowseForModel(final: true));
+        finalBrowse.Margin = new Thickness(10, 0, 0, 0);
+        var finalClear = Ui.MakeButton("Clear", null, "LinkButton", (_, _) =>
+        {
+            Speech(s => s.FinalModelPath = "");
+            RefreshModel();
+        });
+        finalClear.Margin = new Thickness(8, 0, 0, 0);
+        finalClear.VerticalAlignment = VerticalAlignment.Center;
+        _finalModelName.TextTrimming = TextTrimming.CharacterEllipsis;
+
+        var finalModelRow = Ui.Columns(0,
+            Ui.Vertical(2, Ui.Text("Final pass model", 13.5, Palette.TextBrush), _finalModelName),
+            finalBrowse,
+            finalClear);
+
         var finalPassRow = Ui.Columns(1,
             Ui.Text("Re-transcribe after recording", 13.5, Palette.TextBrush),
             Ui.Filler(),
@@ -505,7 +522,7 @@ public sealed class SettingsWindow : ShellWindow
         return Card(Ui.Vertical(0,
             Sub("Models"), Pad(modelRow), Pad(_modelStatus, 4), Ui.Rule(), Pad(englishModelRow),
             Sub("Recognition"), Pad(languageRow), Ui.Rule(), Pad(englishModeRow), Pad(modeNote, 2), Ui.Rule(),
-            Pad(accuracyRow), Ui.Rule(), Pad(finalPassRow),
+            Pad(accuracyRow), Ui.Rule(), Pad(finalPassRow), Ui.Rule(), Pad(finalModelRow),
             Sub("Dictionary"), Pad(vocabularyRow, 10),
             Sub("Engine"), Pad(engineRow), Pad(_gpuStatus, 4), Ui.Rule(), Pad(cudaRow), note));
     }
@@ -663,7 +680,7 @@ public sealed class SettingsWindow : ShellWindow
 
 #if !VOXMARK_LITE
     /// <summary>Pick a model file by hand, for anyone not using the Models folder.</summary>
-    private void BrowseForModel(bool english = false)
+    private void BrowseForModel(bool english = false, bool final = false)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -686,7 +703,8 @@ public sealed class SettingsWindow : ShellWindow
 
         if (dialog.ShowDialog(this) != true) return;
 
-        if (english) Speech(s => s.EnglishModelPath = dialog.FileName);
+        if (final) Speech(s => s.FinalModelPath = dialog.FileName);
+        else if (english) Speech(s => s.EnglishModelPath = dialog.FileName);
         else Speech(s => s.ModelPath = dialog.FileName);
         RefreshModel();
     }
@@ -705,6 +723,18 @@ public sealed class SettingsWindow : ShellWindow
             var english = WhisperRuntime.ResolveModel(settings.EnglishModelPath);
             _englishModelName.Text = english.IsUsable ? english.Name : english.Name + " — " + english.Problem;
             _englishModelName.Foreground = english.IsUsable ? Palette.AccentTextBrush : Palette.WarnBrush;
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.FinalModelPath))
+        {
+            _finalModelName.Text = "Not set — the final pass uses the meeting's own model";
+            _finalModelName.Foreground = Palette.TextMutedBrush;
+        }
+        else
+        {
+            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath);
+            _finalModelName.Text = final.IsUsable ? final.Name : final.Name + " — " + final.Problem;
+            _finalModelName.Foreground = final.IsUsable ? Palette.AccentTextBrush : Palette.WarnBrush;
         }
 
         _modelName.Text = model.Path.Length > 0 ? model.Name : "None found";

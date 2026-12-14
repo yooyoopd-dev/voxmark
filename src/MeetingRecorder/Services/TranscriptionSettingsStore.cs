@@ -98,6 +98,13 @@ public static class TranscriptionSettingsStore
 
         /// <summary>"off" (default), "ask" or "auto": the post-recording final pass (#30). Stored only for now.</summary>
         public string FinalPass { get; set; } = "off";
+
+        /// <summary>
+        /// The model the final pass decodes with, or empty for the model the
+        /// meeting itself was transcribed with. The lever that makes the final
+        /// pass more accurate than live: a larger model than live can afford.
+        /// </summary>
+        public string FinalModelPath { get; set; } = "";
     }
 
     /// <summary>
