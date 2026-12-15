@@ -196,6 +196,21 @@ Implemented, with the guide section each answers to:
   `ReassignFrom` splits the mark there and reassigns the rest, or closes the
   open mark there and opens the new speaker from that point. One undo step,
   and the dock's undo notice. Adds no height.
+- **Mini mode (#69)** — ▭ in the header or **Ctrl+M** (focus-only, never
+  global) folds the recording screen into a small window: no title bar, a
+  status line (rec dot, clock, who is speaking and for how long, PAUSED, a ⚠
+  for any notice or dropped buffers that opens the full screen when clicked,
+  📌 always-on-top, ⤢ back), the transcript strip at half height
+  (`TranscriptView.MiniStripHeight`, 98px) and `MiniKeyBar` — one small chip
+  per speaker with only its key, in its colour; click marks, right-click
+  reassigns, as on the tiles. It is the same window with the full-screen
+  parts collapsed, not a second window, so nothing about recording changes;
+  `FitTranscriptToGrid` stands down while it is up. Esc returns to the full
+  screen and asks to stop there; Ctrl+N and Ctrl+E return first; the dock's
+  arrow/Enter/Tab/Delete keys do nothing in mini mode (they act on rows
+  nobody can see). The hotkey toast is skipped while the mini window is on
+  screen. Position, width and the pin are remembered per PC in
+  `AppSettingsStore`. The full screen's height budget is unaffected.
 - **09 keyboard** — 1–9/0 and Shift+1…6, Space, Ctrl+Z/Ctrl+Y (unlimited,
   snapshot-based), Ctrl+P, Ctrl+E, Ctrl+N, ↑↓/Enter/Tab/←→, Esc; plus
   **Ctrl+Alt+1…0 / Ctrl+Alt+Shift+1…6 global hotkeys** (#54), with the 2-second,

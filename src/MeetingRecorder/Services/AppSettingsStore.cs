@@ -51,6 +51,16 @@ public static class AppSettingsStore
         /// </summary>
         public bool TranscriptStripExpanded { get; set; }
 
+        /// <summary>The recording screen's mini window: kept above other apps.</summary>
+        public bool MiniAlwaysOnTop { get; set; }
+
+        /// <summary>Where the mini window was last left on this PC; null = beside the full window.</summary>
+        public double? MiniLeft { get; set; }
+        public double? MiniTop { get; set; }
+
+        /// <summary>The mini window's last width; 0 = the default.</summary>
+        public double MiniWidth { get; set; }
+
         /// <summary>
         /// Global marking hotkeys (#54): <c>ctrl-alt</c> (Ctrl+Alt+digit, the
         /// default) or <c>alt</c> (Alt+digit, the pre-v1.5.4 scheme).

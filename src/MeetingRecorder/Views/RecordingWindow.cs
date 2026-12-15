@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using MeetingRecorder.Controls;
 using MeetingRecorder.Models;
@@ -142,6 +143,28 @@ public sealed class RecordingWindow : ShellWindow
 
     private bool _awaitingStopConfirm;
     private bool _stopping;
+
+    // ------------------------------------------------------------ mini mode
+    // The same window, folded down to a status line, a half-height transcript
+    // and a row of key chips, so recording, marking, the hotkeys and the
+    // strip carry on untouched. Everything else is hidden, not rebuilt.
+
+    private const double MiniMinWidth = 420;
+    private const double MiniDefaultWidth = 600;
+
+    private readonly List<UIElement> _fullOnly = new();
+    private readonly MiniKeyBar _miniKeys = new();
+    private Border _miniStatus = null!;
+    private Border _miniKeysHost = null!;
+    private readonly Ellipse _miniDot = new() { Width = 9, Height = 9, Fill = Palette.RecBrush, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _miniClock = Ui.Mono("00:00:00", 14, Palette.TextBrush);
+    private readonly TextBlock _miniSpeaking = Ui.Text("nobody", 12.5, Palette.TextMutedBrush);
+    private Button _miniWarn = null!;
+    private Button _miniPin = null!;
+    private bool _isMini;
+    private bool _noticeShown;
+    private Rect _fullBounds = Rect.Empty;
+    private WindowState _fullState;
     private DateTime? _pausedAt;
     private double _lastSavedAt;
     private double _blinkPhase;
@@ -299,14 +322,25 @@ public sealed class RecordingWindow : ShellWindow
         // A popup lives in its own window, so it would otherwise stay on
         // screen after this one is minimised into the background — with the
         // tile it belongs to nowhere in sight.
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) CloseCardPopup(); };
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized) CloseCardPopup();
+            // The mini window has a fixed height; Win+Up must not blow it up.
+            if (_isMini && WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+        };
 
         // Shrinking the window (restore from maximised) can leave the strip
         // taller than the space now left, squeezing the grid to 0px — and a
         // 0px grid fires no SizeChanged, so the strip never gives it back.
         // Drop to the minimum and refit once layout has settled.
-        SizeChanged += (_, _) =>
+        SizeChanged += (_, e) =>
         {
+            if (_isMini)
+            {
+                // Chips wrap with the width, so the height follows it.
+                if (e.WidthChanged) Dispatcher.InvokeAsync(FitMiniHeight, System.Windows.Threading.DispatcherPriority.Loaded);
+                return;
+            }
             if (_transcriptView is null) return;
             _transcriptView.SetFitHeight(TranscriptView.StripHeight);
             Dispatcher.InvokeAsync(FitTranscriptToGrid, System.Windows.Threading.DispatcherPriority.Loaded);
@@ -341,11 +375,18 @@ public sealed class RecordingWindow : ShellWindow
             else BeginStopConfirm();
         });
 
+        // Before Undo and kept narrow: the header's stats column is the star
+        // one and gives up whatever width this takes.
+        var mini = Ui.MakeButton("▭", "Ctrl+M", "GhostButton", (_, _) => SetMiniMode(true));
+        mini.Margin = new Thickness(0, 0, 10, 0);
+        mini.Focusable = false;
+        mini.ToolTip = "Mini mode — only the transcript and the speaker keys, in a small window";
+
         var clockGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         clockGroup.Children.Add(_recDot);
         clockGroup.Children.Add(_clock);
 
-        var header = Ui.Columns(2, clockGroup, stats, Ui.Filler(), undo, _pauseButton, stop);
+        var header = Ui.Columns(2, clockGroup, stats, Ui.Filler(), mini, undo, _pauseButton, stop);
         header.Margin = new Thickness(20, 10, 20, 8);
 
         var headerRule = new Border
@@ -381,7 +422,18 @@ public sealed class RecordingWindow : ShellWindow
         // one or two rows of tiles leave room the strip can use, three fill it.
         gridScroller.SizeChanged += (_, _) => FitTranscriptToGrid();
 
+        _miniStatus = BuildMiniStatus();
+        _miniStatus.Visibility = Visibility.Collapsed;
+
+        _miniKeys.Tapped += slot => ToggleSpeaker(slot, viaHotkey: false);
+        _miniKeys.ReassignRequested += CorrectSpeaker;
+        _miniKeys.Margin = new Thickness(0, 0, -4, -4);
+        _miniKeysHost = new Border { Child = _miniKeys, Margin = new Thickness(12, 8, 12, 10), Visibility = Visibility.Collapsed };
+
+        _fullOnly.AddRange(new UIElement[] { header, headerRule, _waveWell, minimapRow, speakersHeader, _dockHost, gridScroller });
+
         var top = new StackPanel();
+        top.Children.Add(_miniStatus);
         top.Children.Add(_confirmBanner);
         top.Children.Add(_noticeBanner);
         top.Children.Add(header);
@@ -395,8 +447,10 @@ public sealed class RecordingWindow : ShellWindow
         var body = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(_dockHost, Dock.Bottom);
+        DockPanel.SetDock(_miniKeysHost, Dock.Bottom);
         body.Children.Add(top);
         body.Children.Add(_dockHost);
+        body.Children.Add(_miniKeysHost);
         body.Children.Add(gridScroller);
         return body;
     }
@@ -530,7 +584,7 @@ public sealed class RecordingWindow : ShellWindow
     /// </summary>
     private void FitTranscriptToGrid()
     {
-        if (_transcriptView is null || _gridScroller is null || _gridScroller.ActualHeight <= 0) return;
+        if (_isMini || _transcriptView is null || _gridScroller is null || _gridScroller.ActualHeight <= 0) return;
 
         var count = _session.Speakers.Count;
         var columns = SpeakerTile.ColumnsFor(count);
@@ -574,6 +628,7 @@ public sealed class RecordingWindow : ShellWindow
             : "Keyboard is the primary control; clicking a tile is the same action. Opening a new speaker closes the previous one.";
 
         _toast.SetRoster(_session.Speakers);
+        _miniKeys.SetRoster(_session.Speakers);
 
         // A roster change can add or drop a row of tiles.
         Dispatcher.InvokeAsync(FitTranscriptToGrid, System.Windows.Threading.DispatcherPriority.Loaded);
@@ -672,7 +727,7 @@ public sealed class RecordingWindow : ShellWindow
         // as a transcript drifting further behind the room.
         // Never over the top of a notice that is already up: a device that
         // failed to open is worse news than an engine that is merely slow.
-        if (_transcription.RuntimeWarning is { } warning && _noticeBanner.Visibility != Visibility.Visible)
+        if (_transcription.RuntimeWarning is { } warning && !_noticeShown)
         {
             ShowNotice(warning);
         }
@@ -812,7 +867,9 @@ public sealed class RecordingWindow : ShellWindow
     private void ShowNotice(string message)
     {
         _noticeText.Text = message;
-        _noticeBanner.Visibility = Visibility.Visible;
+        _noticeShown = true;
+        _noticeBanner.Visibility = _isMini ? Visibility.Collapsed : Visibility.Visible;
+        UpdateMiniWarning();
     }
 
     private void Tick()
@@ -861,6 +918,7 @@ public sealed class RecordingWindow : ShellWindow
         _blinkPhase += 0.1;
         _recDot.Fill = _capture.IsPaused ? Palette.TextMutedBrush : Palette.RecBrush;
         _recDot.Opacity = _capture.IsPaused ? 0.5 : 0.75 + 0.25 * Math.Sin(_blinkPhase * 2.2);
+        if (_isMini) UpdateMiniStatus(elapsed);
 
         if (elapsed - _lastSavedAt > 10)
         {
@@ -1009,6 +1067,7 @@ public sealed class RecordingWindow : ShellWindow
             var openFor = isOpen ? elapsed - markStart : 0;
             tile.Update(isOpen, openFor, talk, marked > 0 ? talk / marked : 0, markStart);
         }
+        if (_isMini) _miniKeys.Update(_marking.IsOpen);
     }
 
     /// <summary>Which MP3 is being written, when the operator asked for a split.</summary>
@@ -1145,7 +1204,10 @@ public sealed class RecordingWindow : ShellWindow
         // tap only closed something.
         NoteBoundary(_marking.Open.FirstOrDefault(o => o.SpeakerSlot == slot)?.StartSeconds ?? elapsed);
 
-        if (viaHotkey && !IsActive)
+        // A visible mini window already shows the chip lighting up; the toast
+        // would only cover the app the operator is working in.
+        var miniOnScreen = _isMini && WindowState != WindowState.Minimized;
+        if (viaHotkey && !IsActive && !miniOnScreen)
         {
             _toast.ShowMark(_session, result, elapsed);
         }
@@ -1351,6 +1413,31 @@ public sealed class RecordingWindow : ShellWindow
         var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
 
+        if (ctrl && !alt && e.Key == Key.M)
+        {
+            SetMiniMode(!_isMini);
+            e.Handled = true;
+            return;
+        }
+
+        if (_isMini && !ctrl)
+        {
+            // Esc goes back to the full screen and asks there: stopping is
+            // never done from the small window. The dock's own keys act on
+            // rows nobody can see here, so they do nothing in mini mode.
+            switch (e.Key)
+            {
+                case Key.Escape:
+                    SetMiniMode(false);
+                    BeginStopConfirm();
+                    e.Handled = true;
+                    return;
+                case Key.Up or Key.Down or Key.Enter or Key.Tab or Key.Delete or Key.Left or Key.Right:
+                    e.Handled = true;
+                    return;
+            }
+        }
+
         // Ctrl+Alt+digit is a global hotkey (#54); one Windows refused falls
         // through to the digit handling below so it still marks here.
         if (ctrl && !alt)
@@ -1370,10 +1457,12 @@ public sealed class RecordingWindow : ShellWindow
                     e.Handled = true;
                     return;
                 case Key.E:
+                    if (_isMini) SetMiniMode(false);
                     _dock.Toggle();
                     e.Handled = true;
                     return;
                 case Key.N:
+                    if (_isMini) SetMiniMode(false);
                     ShowAddStrip();
                     e.Handled = true;
                     return;
@@ -1440,6 +1529,272 @@ public sealed class RecordingWindow : ShellWindow
                 e.Handled = true;
             }
         }
+    }
+
+    // ------------------------------------------------------------ mini mode
+
+    private Border BuildMiniStatus()
+    {
+        _miniDot.Margin = new Thickness(0, 0, 8, 0);
+        _miniClock.VerticalAlignment = VerticalAlignment.Center;
+        _miniClock.Margin = new Thickness(0, 0, 12, 0);
+        _miniSpeaking.VerticalAlignment = VerticalAlignment.Center;
+        _miniSpeaking.TextTrimming = TextTrimming.CharacterEllipsis;
+
+        _miniWarn = Ui.MakeButton("", null, "ChipButton", (_, _) => SetMiniMode(false));
+        _miniWarn.Content = new TextBlock
+        {
+            Foreground = Palette.WarnBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 160,
+        };
+        _miniWarn.Visibility = Visibility.Collapsed;
+
+        _miniPin = Ui.MakeButton("📌", null, "ChipButton", (_, _) => SetMiniPinned(!Topmost));
+        var full = Ui.MakeButton("⤢", "Ctrl+M", "ChipButton", (_, _) => SetMiniMode(false));
+        full.ToolTip = "Back to the full recording screen";
+
+        foreach (var button in new[] { _miniWarn, _miniPin, full })
+        {
+            // Never takes the keyboard: Space and the digits stay marking keys.
+            button.Focusable = false;
+            button.MinHeight = 24;
+            button.Padding = new Thickness(8, 0, 8, 0);
+            button.Margin = new Thickness(6, 0, 0, 0);
+            button.VerticalAlignment = VerticalAlignment.Center;
+        }
+
+        var row = Ui.Columns(2, _miniDot, _miniClock, _miniSpeaking, _miniWarn, _miniPin, full);
+
+        // There is no title bar in mini mode, so this line is what moves it.
+        var bar = new Border
+        {
+            Background = Palette.ChromeBrush,
+            Padding = new Thickness(12, 5, 8, 5),
+            Child = row,
+        };
+        bar.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState != MouseButtonState.Pressed) return;
+            try { DragMove(); } catch (InvalidOperationException) { }
+        };
+        return bar;
+    }
+
+    /// <summary>
+    /// Fold the screen into the mini window or back. Only visibility and the
+    /// window's bounds change: nothing is rebuilt, so the capture, the marks,
+    /// the hotkeys and the transcript strip are the same objects throughout.
+    /// </summary>
+    private void SetMiniMode(bool mini)
+    {
+        if (mini == _isMini || _stopping) return;
+
+        if (mini)
+        {
+            // Nothing that needs the full screen may stay open behind it.
+            CloseCardPopup();
+            if (_addStrip.Visibility == Visibility.Visible) HideAddStrip();
+            if (_awaitingStopConfirm) CancelStopConfirm();
+
+            _fullState = WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+            _fullBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+
+            _isMini = true;
+            ApplyMiniLayout(true);
+
+            var settings = LoadSettingsQuietly();
+            MinHeight = 0;
+            MinWidth = MiniMinWidth;
+            Width = settings.MiniWidth >= MiniMinWidth ? settings.MiniWidth : MiniDefaultWidth;
+            var left = settings.MiniLeft ?? _fullBounds.Right - Width - 24;
+            var top = settings.MiniTop ?? _fullBounds.Top + 24;
+            Left = Math.Clamp(left, SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width);
+            Top = Math.Clamp(top, SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 120);
+            SetMiniPinned(settings.MiniAlwaysOnTop, remember: false);
+
+            _miniKeys.SetRoster(_session.Speakers);
+            _miniKeys.Update(_marking.IsOpen);
+            UpdateMiniStatus(_capture.ElapsedSeconds);
+            Dispatcher.InvokeAsync(FitMiniHeight, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            RememberMiniBounds();
+            _isMini = false;
+            Topmost = false;
+            ApplyMiniLayout(false);
+
+            MaxHeight = double.PositiveInfinity;
+            MinWidth = 1180;
+            MinHeight = 760;
+            if (!_fullBounds.IsEmpty)
+            {
+                Left = _fullBounds.Left;
+                Top = _fullBounds.Top;
+                Width = _fullBounds.Width;
+                Height = _fullBounds.Height;
+            }
+            WindowState = _fullState;
+
+            _transcriptView?.SetFitHeight(TranscriptView.StripHeight);
+            Dispatcher.InvokeAsync(FitTranscriptToGrid, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void ApplyMiniLayout(bool mini)
+    {
+        var full = mini ? Visibility.Collapsed : Visibility.Visible;
+        var small = mini ? Visibility.Visible : Visibility.Collapsed;
+
+        // No title bar at all in mini mode: the status line is the caption.
+        Bar.Visibility = full;
+        // Without a title bar the small window needs an edge of its own, or it
+        // dissolves into whatever dark app it is sitting on.
+        BorderBrush = Palette.HairlineBrush;
+        BorderThickness = new Thickness(mini ? 1 : 0);
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = mini ? 0 : 40,
+            ResizeBorderThickness = new Thickness(6),
+            CornerRadius = new CornerRadius(0),
+            GlassFrameThickness = new Thickness(0),
+            UseAeroCaptionButtons = false,
+        });
+
+        foreach (var element in _fullOnly) element.Visibility = full;
+        _miniStatus.Visibility = small;
+        _miniKeysHost.Visibility = small;
+        _noticeBanner.Visibility = !mini && _noticeShown ? Visibility.Visible : Visibility.Collapsed;
+
+        // The strip keeps its place; only its label and side column go.
+        if (_transcriptRow is Grid row && row.Children.Count == 3)
+        {
+            row.Children[0].Visibility = full;
+            row.Children[2].Visibility = full;
+            row.Margin = mini ? new Thickness(12, 8, 12, 0) : new Thickness(20, 6, 20, 0);
+        }
+        _transcriptView?.SetMini(mini);
+        UpdateMiniWarning();
+    }
+
+    /// <summary>
+    /// The mini window is exactly as tall as what it shows. Fixed rather than
+    /// resizable in height: there is nothing to grow into, and the chips wrap
+    /// onto a second row on their own when the width is narrowed.
+    /// </summary>
+    private void FitMiniHeight()
+    {
+        if (!_isMini || Content is not FrameworkElement root || ActualWidth <= 0) return;
+
+        var edge = BorderThickness;
+        root.Measure(new Size(Math.Max(0, ActualWidth - edge.Left - edge.Right), double.PositiveInfinity));
+        var height = Math.Ceiling(root.DesiredSize.Height + edge.Top + edge.Bottom);
+        if (height <= 0) return;
+
+        MaxHeight = double.PositiveInfinity;
+        MinHeight = 0;
+        Height = height;
+        MinHeight = height;
+        MaxHeight = height;
+    }
+
+    private void UpdateMiniStatus(double elapsed)
+    {
+        _miniClock.Text = Ui.Clock(elapsed);
+        _miniDot.Fill = _recDot.Fill;
+        _miniDot.Opacity = _recDot.Opacity;
+
+        if (_capture.IsPaused)
+        {
+            _miniSpeaking.Text = "PAUSED · Ctrl+P resumes";
+            _miniSpeaking.Foreground = Palette.WarnBrush;
+        }
+        else if (_marking.ActiveSlot is int slot)
+        {
+            var name = _session.SpeakerForSlot(slot)?.Name ?? "unknown";
+            _miniSpeaking.Text = name + " · " + Ui.Short(Math.Max(0, elapsed - _marking.OpenStartFor(slot)));
+            _miniSpeaking.Foreground = Palette.BrushForSlot(slot);
+        }
+        else
+        {
+            _miniSpeaking.Text = "nobody speaking";
+            _miniSpeaking.Foreground = Palette.TextMutedBrush;
+        }
+
+        UpdateMiniWarning();
+    }
+
+    /// <summary>
+    /// What the notice banner or the dropped-buffer count would say on the
+    /// full screen, as one line here: a device lost while the window is small
+    /// must not go unseen. Clicking it opens the full screen.
+    /// </summary>
+    private void UpdateMiniWarning()
+    {
+        if (_miniWarn is null) return;
+
+        string? warning = null;
+        if (_noticeShown) warning = _noticeText.Text;
+        else if (_capture.DroppedBuffers > 0) warning = _capture.DroppedBuffers + " dropped buffers";
+
+        var show = _isMini && !string.IsNullOrWhiteSpace(warning);
+        _miniWarn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+
+        var text = "⚠ " + warning;
+        if (_miniWarn.Content is TextBlock label && label.Text != text)
+        {
+            label.Text = text;
+            _miniWarn.ToolTip = warning + " — click for the full screen";
+        }
+    }
+
+    private void SetMiniPinned(bool pinned, bool remember = true)
+    {
+        Topmost = _isMini && pinned;
+        _miniPin.Opacity = pinned ? 1 : 0.45;
+        _miniPin.ToolTip = pinned
+            ? "Always on top — click to let other windows cover it"
+            : "Keep this window above other apps";
+
+        if (!remember) return;
+        try
+        {
+            var settings = AppSettingsStore.Load();
+            settings.MiniAlwaysOnTop = pinned;
+            AppSettingsStore.Save(settings);
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not remember the mini window's pin: " + ex.Message);
+        }
+    }
+
+    private void RememberMiniBounds()
+    {
+        if (WindowState != WindowState.Normal) return;
+        try
+        {
+            var settings = AppSettingsStore.Load();
+            settings.MiniLeft = Left;
+            settings.MiniTop = Top;
+            settings.MiniWidth = Width;
+            AppSettingsStore.Save(settings);
+        }
+        catch (Exception ex)
+        {
+            AppPaths.Note("Could not remember the mini window's place: " + ex.Message);
+        }
+    }
+
+    private static AppSettingsStore.Settings LoadSettingsQuietly()
+    {
+        try { return AppSettingsStore.Load(); }
+        catch (Exception) { return new AppSettingsStore.Settings(); }
     }
 
     // ---------------------------------------------------------- add speaker
@@ -1553,6 +1908,7 @@ public sealed class RecordingWindow : ShellWindow
             // dock, the toast and the waveform flags only need telling that
             // it changed. The export reads the subtitle from the same place.
             _toast.SetRoster(_session.Speakers);
+            _miniKeys.SetRoster(_session.Speakers);
             _dock.Refresh();
             _dock.ShowNotice("Updated " + name, false);
             PersistSession(_capture.ElapsedSeconds);
