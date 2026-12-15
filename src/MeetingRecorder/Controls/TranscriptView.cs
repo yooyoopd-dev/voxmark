@@ -205,7 +205,30 @@ public sealed class TranscriptView : Border
         Child = stack;
     }
 
-    private double CurrentHeight => _expanded ? Math.Max(ExpandedStripHeight, _fitHeight) : _fitHeight;
+    private double CurrentHeight => _miniHeight
+        ?? (_expanded ? Math.Max(ExpandedStripHeight, _fitHeight) : _fitHeight);
+
+    /// <summary>
+    /// The recording screen's mini mode: half the nine-line strip, about four
+    /// lines. Rounded down so the strip never grows a part-line at the bottom.
+    /// </summary>
+    public const double MiniStripHeight = 98;
+
+    private double? _miniHeight;
+
+    /// <summary>
+    /// Pin the strip to <see cref="MiniStripHeight"/> (true) or give it back
+    /// to the fit/expanded rule (false). The ⤢ chip is hidden while pinned:
+    /// the mini window has no grid to take the height from.
+    /// </summary>
+    public void SetMini(bool mini)
+    {
+        _miniHeight = mini ? MiniStripHeight : null;
+        _resize.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
+        _lines.Margin = new Thickness(10, 5, mini ? 10 : 40, 5);
+        Height = CurrentHeight;
+        if (_following) Dispatcher.InvokeAsync(_scroller.ScrollToEnd);
+    }
 
     /// <summary>
     /// The resting height the recording screen hands the strip: never less
