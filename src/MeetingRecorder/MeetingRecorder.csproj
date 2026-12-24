@@ -96,7 +96,9 @@
          Tried after CUDA and before the CPU — see WhisperRuntime.UseEngine. -->
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.8.1" />
     <!-- One spoken sentence per language, for Services/SpeedTest.cs. -->
-    <EmbeddedResource Include="SpeedTest\*.wav" LogicalName="speedtest.%(Filename).wav" />
+    <!-- Named one by one: a missing file then fails the build. -->
+    <EmbeddedResource Include="SpeedTest\en.wav" LogicalName="speedtest.en.wav" />
+    <EmbeddedResource Include="SpeedTest\ko.wav" LogicalName="speedtest.ko.wav" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsLiteEdition)' == 'true'">
