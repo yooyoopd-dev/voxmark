@@ -1,0 +1,105 @@
+name: Recognition accuracy
+
+# Nobody can listen to a meeting after every change, so a change to the
+# recognition code is scored here against its base branch. See
+# tests/accuracy/README.md. The app itself never downloads anything.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - src/MeetingRecorder/Services/ChunkPlanner.cs
+      - src/MeetingRecorder/Services/ChunkDecoder.cs
+      - src/MeetingRecorder/Services/CpuTuning.cs
+      - src/MeetingRecorder/Services/SegmentGate.cs
+      - src/MeetingRecorder/Services/RepeatCollapser.cs
+      - tests/accuracy/**
+      - .github/workflows/accuracy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accuracy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: en
+            model: ggml-small.en.bin
+          - language: ko
+            model: ggml-small-q8_0.bin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the base branch
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache the test audio and the model
+        id: data
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: accuracy-${{ matrix.language }}-${{ matrix.model }}-${{ hashFiles('tests/accuracy/prepare.py', 'tests/accuracy/requirements.txt') }}
+
+      - run: pip install -r tests/accuracy/requirements.txt
+
+      - name: Prepare the test audio and the model
+        if: steps.data.outputs.cache-hit != 'true'
+        run: |
+          python tests/accuracy/prepare.py ${{ matrix.language }} "$RUNNER_TEMP/downloads" data
+          curl -fL --retry 3 -o data/${{ matrix.model }} \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${{ matrix.model }}
+
+      - name: Transcribe with this change
+        run: |
+          dotnet build tests/accuracy -c Release -o out/head
+          out/head/accuracy data/${{ matrix.model }} ${{ matrix.language }} data/${{ matrix.language }}.wav \
+            data/${{ matrix.language }}.marks.json head.json
+
+      # A base whose decoder has another shape cannot be compiled into the
+      # tool. The fixed ceiling in score.py still applies then.
+      - name: Transcribe with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          rm -rf tests/accuracy/obj
+          if dotnet build tests/accuracy -c Release -o out/base -p:AppSrc="$PWD/base/src/MeetingRecorder"; then
+            out/base/accuracy data/${{ matrix.model }} ${{ matrix.language }} data/${{ matrix.language }}.wav \
+              data/${{ matrix.language }}.marks.json base.json
+          else
+            echo "::warning::The base branch does not build in the accuracy tool; scored without a comparison."
+          fi
+
+      - name: Score
+        shell: bash
+        run: |
+          python tests/accuracy/score.py data/${{ matrix.language }}.reference.json head.json \
+            $(ls base.json 2>/dev/null || true) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: accuracy-${{ matrix.language }}
+          retention-days: 7
+          path: |
+            head.json
+            base.json

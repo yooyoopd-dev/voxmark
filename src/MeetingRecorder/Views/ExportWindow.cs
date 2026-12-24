@@ -553,9 +553,12 @@ public sealed class ExportWindow : ShellWindow
         var mode = TranscriptionSettingsStore.Load().FinalPass;
         var testing = File.Exists(FinalTranscriber.OverridesPath);
         var recognised = _session.Transcript.Count > 0 || _session.TranscriptionDescription.Length > 0;
-        // Reopened from the Library, the operator came here on purpose: the
-        // card shows whatever Settings says about the moment after Stop.
-        if (!testing && (!recognised || (!_reopened && mode is not ("ask" or "auto")))) return null;
+        // Text the live pass never produced: the MP3 is the only way to it.
+        var missing = _session.TranscriptionDroppedSeconds;
+        // Reopened from the Library, the operator came here on purpose, and a
+        // transcript with holes in it needs the offer: in both cases the card
+        // shows whatever Settings says about the moment after Stop.
+        if (!testing && (!recognised || (!_reopened && missing < 1 && mode is not ("ask" or "auto")))) return null;
 
         _finalButton = Ui.MakeButton(testing ? "Test transcription" : "Re-transcribe now", null, "ChipButton",
             (_, _) => RunFinalPass());
@@ -576,12 +579,16 @@ public sealed class ExportWindow : ShellWindow
             AppPaths.Note("Final pass plan: " + ex.Message);
         }
 
-        _finalStatus.Text = (TranscriptStore.IsComplete(_session.FinalTranscriptPath)
+        var complete = TranscriptStore.IsComplete(_session.FinalTranscriptPath);
+        _finalStatus.Text = (missing >= 1 && !complete
+            ? "The live transcript is missing " + Ui.Clock(missing) + " of this recording because recognition did " +
+              "not keep up. Re-transcribing fills it in; without a GPU that can take longer than the meeting did. "
+            : "") + (complete
             ? "A final transcript exists (_final.md). Running again starts it over. "
             : "Decodes the MP3 again with long chunks cut at every mark. Writes _final.md and _compare.md beside " +
               "the live Markdown, which stays as it is. Stopping is safe: the next run resumes. ") + modelLine;
 
-        if (mode == "auto" && !_reopened && !testing && !TranscriptStore.IsComplete(_session.FinalTranscriptPath))
+        if (mode == "auto" && !_reopened && !testing && !complete)
             Dispatcher.InvokeAsync(RunFinalPass, DispatcherPriority.ApplicationIdle);
 
         _compareButton = Ui.MakeButton("Compare live vs final", null, "ChipButton",

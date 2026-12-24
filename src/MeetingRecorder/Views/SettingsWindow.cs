@@ -470,7 +470,8 @@ public sealed class SettingsWindow : ShellWindow
         var vocabularyHint = Ui.Wrap(
             "Vocabulary — names, products and abbreviations to expect, one per line or comma-separated, " +
             "about a hundred words at most. Whisper is told it has already heard them, which makes those " +
-            "spellings more likely; it is a nudge, not a guarantee.",
+            "spellings more likely; it is a nudge, not a guarantee. List only words you expect to hear in your " +
+            "meetings: unrelated ones can make the text worse.",
             11.5, Palette.TextMutedBrush);
 
         var correctionsHint = Ui.Wrap(
@@ -505,8 +506,11 @@ public sealed class SettingsWindow : ShellWindow
         var note = Ui.Wrap(
             "The model is a file you supply — VoxMark never downloads one and makes no network calls. " +
             "Drop a ggml .bin into " + WhisperRuntime.ModelsFolder + " and it is found automatically; " +
-            "a large-v3-turbo or medium model gives the best words, a q5 or q8 quantised build of it runs " +
-            "faster for almost the same words. " +
+            "which file suits this PC depends on where it runs. With an NVIDIA GPU: ggml-large-v3-turbo-q8_0 " +
+            "for Korean and other languages, ggml-distil-large-v3.5 for English. On the CPU those usually cannot " +
+            "keep up and the live text skips parts, so use ggml-small-q8_0 (or ggml-small.en for English) as the " +
+            "speech model and set the larger one as the Final pass model, which transcribes the MP3 after the " +
+            "meeting. " +
             "Whether a given meeting transcribes is still the toggle on the setup screen. " +
             "Engine: CUDA is the fastest and needs NVIDIA's CUDA 12 runtime; Vulkan runs on any current " +
             "NVIDIA, Intel or AMD GPU with just its display driver; the CPU always works. An engine chosen " +

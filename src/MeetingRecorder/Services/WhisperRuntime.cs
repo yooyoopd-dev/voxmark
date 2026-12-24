@@ -498,7 +498,7 @@ public static class WhisperRuntime
 
     /// <summary>
     /// One sentence for the setup screen about where recognition is about to
-    /// run, or null when it is the fastest engine this PC has. Only the slower
+    /// run, or null when it is a GPU engine with nothing to improve. Only the slower
     /// cases are named — an engine about to do its job properly does not
     /// need announcing.
     /// </summary>
@@ -514,7 +514,9 @@ public static class WhisperRuntime
             _ when status.CudaFixable || status.VulkanReady =>
                 "This PC will transcribe on the CPU — several times slower than its GPU, so the live " +
                 "transcript falls further behind. Settings ▸ Speech recognition says how to change that.",
-            _ => null,
+            _ => "This PC will transcribe on the CPU. A large model may not keep up there, and the live text " +
+                 "then skips parts — a small model is safer live, and the export screen can transcribe the " +
+                 "MP3 again afterwards.",
         };
     }
 
@@ -564,7 +566,8 @@ public static class WhisperRuntime
         if (!status.HasNvidiaDriver && !status.VulkanReady)
         {
             return "No usable GPU on this PC, so speech is recognised on the CPU. That works — it is " +
-                   "simply slower, so the live transcript runs further behind the room on a long meeting.";
+                   "slower, and a large model may not keep up live. Use a small model for the meeting and a larger " +
+                   "Final pass model afterwards.";
         }
 
         return "Speech is recognised on the CPU: no GPU engine matches this PC and the engine setting." +
@@ -703,6 +706,14 @@ public static class WhisperRuntime
         // compiler sees object.ToString()'s nullable return and warns.
         var other => other.Value.ToString(),
     };
+
+    /// <summary>
+    /// Threads for the engine that loaded. On a GPU they only feed the card,
+    /// so they stay clear of the recorder and the UI.
+    /// </summary>
+    public static int Threads => LoadedRuntimeLabel == "CPU"
+        ? CpuTuning.Threads(CpuTuning.PhysicalCores(), Environment.ProcessorCount)
+        : Math.Max(1, Environment.ProcessorCount - 2);
 
     /// <summary>
     /// The model path in a form whisper.cpp can open, or null when there is

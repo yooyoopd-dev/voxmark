@@ -122,7 +122,7 @@ UI 개선 #35를 함께 묶은 전체 진행 순서는 #36에 있음. #35-C는 #
 ### 4-1. 공통 부분 떼어내기 (동작은 그대로)
 - `Services/ChunkPlanner.cs`(새 파일, 순수 로직): 가장 조용한 지점, 화자 경계 우선, 최소·최대 길이 규칙. `TranscriptionService`의 `QuietestCut`/`ChooseChunk` 규칙을 오프라인용으로 옮김.
 - `Services/SegmentGate.cs`(새 파일, 순수 로직): `OnSegment`의 필터(비음성 표기, 무음 확률, 패딩 구간, 반복, 사전 적용). Whisper 타입은 안 씀.
-- `TranscriptionService`의 처리기 설정을 `ConfigureBuilder(...)`로 모아서 최종 패스와 같이 씀. 모드(표준/영어)에 따라 모델·언어·값을 고름.
+- `TranscriptionService`의 처리기 설정을 `ChunkDecoder`로 모아서 최종 패스와 같이 씀. 모드(표준/영어)에 따라 모델·언어·값을 고름.
 
 ### 4-2. 안정 장치 (3장 a–g). 독립적이라 먼저 릴리즈 가능
 

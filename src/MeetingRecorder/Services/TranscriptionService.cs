@@ -2,7 +2,6 @@ using MeetingRecorder.Models;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using Whisper.net;
-using Whisper.net.SamplingStrategy;
 
 namespace MeetingRecorder.Services;
 
@@ -42,20 +41,6 @@ public sealed class TranscriptionService : IDisposable
 
     /// <summary>Whisper's window is 30 s; staying well under it keeps latency honest.</summary>
     private const double GpuMaxChunkSeconds = 18.0;
-
-    /// <summary>
-    /// The CPU's chunk lengths. whisper.cpp pads every chunk to its 30 s
-    /// window before the encoder sees it, so the encoder — the expensive
-    /// half on a CPU — costs the same for six seconds of speech as for
-    /// twenty. Longer chunks therefore mean fewer encoder passes per minute
-    /// of meeting, which is the difference between a CPU that keeps up and
-    /// one that drops audio. The price is latency, which the CPU strip was
-    /// already paying; a marked handover still cuts early, so attribution
-    /// does not get coarser with it.
-    /// </summary>
-    private const double CpuMinChunkSeconds = 10.0;
-
-    private const double CpuMaxChunkSeconds = 22.0;
 
     /// <summary>Set by <see cref="Begin"/> once the engine is known; the GPU values until then.</summary>
     private double _minChunkSeconds = GpuMinChunkSeconds;
@@ -105,7 +90,12 @@ public sealed class TranscriptionService : IDisposable
 
     private Thread? _worker;
     private WhisperFactory? _factory;
-    private WhisperProcessor? _processor;
+    private ChunkDecoder? _decoder;
+
+    /// <summary>The CPU encoder's window, null on a GPU. Set by <see cref="Begin"/>.</summary>
+    private EncoderWindow? _window;
+
+    private int _threads;
 
     /// <summary>Resolved by <see cref="Prepare"/>, loaded by <see cref="Begin"/>.</summary>
     private WhisperRuntime.ModelResult? _model;
@@ -140,6 +130,12 @@ public sealed class TranscriptionService : IDisposable
     private SegmentGate _gate = new();
     private volatile bool _stopping;
     private volatile bool _faulted;
+
+    /// <summary>Stop's wait ran out: the worker leaves after its current chunk, since nobody is listening any more.</summary>
+    private volatile bool _abandoned;
+
+    /// <summary>True while a chunk is inside whisper.</summary>
+    private volatile bool _decoding;
 
     /// <summary>
     /// True between <see cref="Prepare"/> and <see cref="StopAndFlush"/>:
@@ -294,10 +290,10 @@ public sealed class TranscriptionService : IDisposable
             });
 
             var onGpu = !string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase);
-            _minChunkSeconds = onGpu ? GpuMinChunkSeconds : CpuMinChunkSeconds;
+            _minChunkSeconds = onGpu ? GpuMinChunkSeconds : CpuTuning.MinChunkSeconds;
             _maxChunkSeconds = _english
                 ? (onGpu ? EnglishGpuMaxChunkSeconds : EnglishCpuMaxChunkSeconds)
-                : (onGpu ? GpuMaxChunkSeconds : CpuMaxChunkSeconds);
+                : (onGpu ? GpuMaxChunkSeconds : CpuTuning.MaxChunkSeconds);
             var language = _english ? "en" : _options.TranscriptionLanguage;
 
             // The vocabulary becomes whisper's initial prompt: text the
@@ -328,9 +324,10 @@ public sealed class TranscriptionService : IDisposable
                 "fast" => false,
                 _ => onGpu,
             };
-            _processor = ConfigureBuilder(_factory.CreateBuilder(), language, prompt, beam)
-                .WithSegmentEventHandler(OnSegment)
-                .Build();
+            _threads = WhisperRuntime.Threads;
+            _window = onGpu ? null : new EncoderWindow(CpuTuning.ShortWindowIsFree(language, model.Name));
+            _decoder = new ChunkDecoder(_factory, new ChunkDecoder.Settings(language, prompt, beam, _threads),
+                                        OnSegment, _window, AppPaths.Note);
 
             Description = WhisperRuntime.ShortModelName(model.Name) + " / " +
                           (language.Length > 0 ? language : "en") + " / " +
@@ -365,52 +362,6 @@ public sealed class TranscriptionService : IDisposable
     }
 
     /// <summary>
-    /// The decoder settings every pass shares: threads, probabilities, no
-    /// context between chunks, the language, the vocabulary prompt and the
-    /// sampling strategy. The caller adds its own segment handler and builds.
-    /// </summary>
-    internal static WhisperProcessorBuilder ConfigureBuilder(WhisperProcessorBuilder builder, string? language,
-                                                            string prompt, bool beam,
-                                                            bool noContext = true, float? temperature = null)
-    {
-        builder = builder
-            // Leave one core for the recorder and the UI; whisper will
-            // happily saturate everything otherwise.
-            .WithThreads(Math.Max(1, Environment.ProcessorCount - 2))
-            // The pool hands back rented strings that must be returned,
-            // and these strings outlive the callback — they go into the
-            // journal and the UI.
-            .WithoutStringPool()
-            // Per-token probabilities, so a segment carries whisper's own
-            // confidence into the journal and the hallucination filter
-            // has something to read. Cheap: a softmax the decoder has
-            // already computed.
-            .WithProbabilities()
-            // Each chunk is decoded on its own, without the text of the
-            // one before it as context. Carrying context is what lets a
-            // repeated or invented sentence feed itself into the next
-            // chunk and the one after; the vocabulary prompt is still
-            // applied to every chunk, so what is given up is only the
-            // previous chunk's wording, which a chunk cut at a pause or a
-            // handover seldom needs.
-            ;
-        if (noContext) builder = builder.WithNoContext();
-        if (temperature is { } t) builder = builder.WithTemperature(t);
-
-        builder = string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
-            ? builder.WithLanguageDetection()
-            : builder.WithLanguage(string.IsNullOrWhiteSpace(language) ? "en" : language);
-
-        if (prompt.Length > 0) builder = builder.WithPrompt(prompt);
-
-        // The strategy builders come back typed as the interface in 1.8.1;
-        // the beam size lives on the concrete class.
-        return beam
-            ? ((BeamSearchSamplingStrategyBuilder)builder.WithBeamSearchSamplingStrategy()).WithBeamSize(5).ParentBuilder
-            : builder.WithGreedySamplingStrategy().ParentBuilder;
-    }
-
-    /// <summary>
     /// Record which engine actually loaded, and say so when it is the slow
     /// one on a machine that could have done better. Whisper.net falls back
     /// from CUDA to the CPU silently, and that fallback costs roughly a
@@ -433,7 +384,9 @@ public sealed class TranscriptionService : IDisposable
                           " · Vulkan loader: " + (gpu.HasVulkanLoader ? "yes" : "no") +
                           " · engine setting: " + WhisperRuntime.EnginePreference + "\n" +
                           "Decode: " + Description + " · chunks " + _minChunkSeconds.ToString("0") + "–" +
-                          _maxChunkSeconds.ToString("0") + " s");
+                          _maxChunkSeconds.ToString("0") + " s · " + _threads + " threads" +
+                          (_window is null ? "" : _window.IsShort ? " · short encoder window"
+                                                                  : " · short encoder window if it falls behind"));
 
             if (!string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase)) return;
 
@@ -594,7 +547,7 @@ public sealed class TranscriptionService : IDisposable
     {
         try
         {
-            while (true)
+            while (!_abandoned)
             {
                 var chunk = ChooseChunk(out var chunkStartSeconds);
                 if (chunk is null)
@@ -764,7 +717,7 @@ public sealed class TranscriptionService : IDisposable
 
     private void Transcribe(float[] chunk, double chunkStartSeconds)
     {
-        if (_processor is null) return;
+        if (_decoder is null) return;
 
         if (IsSilent(chunk))
         {
@@ -774,15 +727,20 @@ public sealed class TranscriptionService : IDisposable
 
         _chunkStartSeconds = chunkStartSeconds;
         _chunkDurationSeconds = chunk.Length / (double)_sourceSampleRate;
+        _decoding = true;
         try
         {
-            _processor.Process(Resample(chunk));
+            _decoder.Process(Resample(chunk));
         }
         catch (Exception ex)
         {
             // One bad chunk is not a reason to give up on the rest of the
             // meeting; say so once and carry on with the next.
             StatusChanged?.Invoke("A chunk could not be recognised (" + ex.Message + ") — still listening");
+        }
+        finally
+        {
+            _decoding = false;
         }
     }
 
@@ -891,7 +849,13 @@ public sealed class TranscriptionService : IDisposable
         {
             if (!_worker.Join(timeout))
             {
-                StatusChanged?.Invoke("Stopped with " + BacklogSeconds.ToString("0") +
+                // Text that will never arrive, so it counts as missing like
+                // anything dropped on the way: it is what makes the export
+                // screen offer to transcribe the MP3 again.
+                _abandoned = true;
+                var unfinished = BacklogSeconds + (_decoding ? _chunkDurationSeconds : 0);
+                DroppedSeconds += unfinished;
+                StatusChanged?.Invoke("Stopped with " + unfinished.ToString("0") +
                                       " s still unrecognised — the audio is complete in the MP3");
             }
         }
@@ -915,9 +879,9 @@ public sealed class TranscriptionService : IDisposable
         // nothing.
         if (_worker is not null && _worker.IsAlive) return;
 
-        try { _processor?.Dispose(); } catch (Exception) { }
+        try { _decoder?.Dispose(); } catch (Exception) { }
         try { _factory?.Dispose(); } catch (Exception) { }
-        _processor = null;
+        _decoder = null;
         _factory = null;
 
         // _work is deliberately not disposed: it never allocates a kernel
