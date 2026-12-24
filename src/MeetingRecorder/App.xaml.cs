@@ -21,6 +21,16 @@ public partial class App : Application
 
     private void OnStartup(object sender, StartupEventArgs e)
     {
+#if !VOXMARK_LITE
+        // The speed test's own process: no window, no folders, one answer.
+        if (e.Args.Length > 0 && e.Args[0] == SpeedTest.Switch)
+        {
+            Environment.Exit(SpeedTest.RunChild(e.Args));
+            return;
+        }
+        Exit += (_, _) => SpeedTester.Stop();
+#endif
+
         // Screens replace one another, and a hidden toast window must not be
         // able to hold the process open, so shutdown is explicit — see
         // ShellWindow.

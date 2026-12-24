@@ -4,6 +4,16 @@ using Xunit;
 public class WerScorerTests
 {
     [Fact]
+    public void DifferenceAddsUpFiveMinuteStretches()
+    {
+        var final = new[] { (10.0, "one two three four"), (400.0, "five six") };
+        Assert.Equal(0, WerScorer.Difference(final, final));
+        // One word changed, and two the live pass never had.
+        Assert.Equal(0.5, WerScorer.Difference(final, new[] { (12.0, "one two tree four") }));
+        Assert.Equal(0, WerScorer.Difference(Array.Empty<(double, string)>(), final));
+    }
+
+    [Fact]
     public void CountsSubstitutionDeletionInsertion()
     {
         // ref: the cat sat on the mat  /  hyp: the bat sat the mat today

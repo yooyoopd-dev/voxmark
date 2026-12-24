@@ -174,6 +174,11 @@ public sealed class SetupWindow : ShellWindow
         if (TryFindResource("ToggleSwitch") is Style transcribeStyle) _transcribeToggle.Style = transcribeStyle;
         _transcribeToggle.Checked += (_, _) => SetTranscription(true);
         _transcribeToggle.Unchecked += (_, _) => SetTranscription(false);
+
+        // A measurement that ends while this screen is open can change which
+        // model the meeting gets.
+        SpeedTester.Changed += OnSpeedChanged;
+        Closed += (_, _) => SpeedTester.Changed -= OnSpeedChanged;
 #endif
 
         if (plan is not null)
@@ -1165,6 +1170,9 @@ public sealed class SetupWindow : ShellWindow
         RefreshTranscriptionState();
     }
 
+    /// <summary>Raised on a thread-pool thread.</summary>
+    private void OnSpeedChanged() => Dispatcher.InvokeAsync(RefreshTranscriptionState);
+
     /// <summary>Whether a meeting started right now would actually get a transcript.</summary>
     private bool CanTranscribe(out string reason)
     {
@@ -1174,7 +1182,7 @@ public sealed class SetupWindow : ShellWindow
             return false;
         }
 
-        var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath);
+        var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath, _options.TranscriptionLanguage);
         reason = model.Problem ?? model.Warning ?? "";
         return model.IsUsable;
     }
@@ -1187,7 +1195,7 @@ public sealed class SetupWindow : ShellWindow
     /// </summary>
     private void RefreshTranscriptionState()
     {
-        var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath);
+        var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath, _options.TranscriptionLanguage);
         var ready = CanTranscribe(out var reason);
 
         _options.TranscriptionEnabled = _transcriptionPreferred && ready;
@@ -1224,7 +1232,17 @@ public sealed class SetupWindow : ShellWindow
         // is the last screen on which the operator can still install anything.
         // Only the slow case is named — an engine that is about to do its job
         // properly does not need announcing.
-        var slow = WhisperRuntime.GpuHint(WhisperRuntime.InspectGpu());
+        // Measured beats predicted: once the speed test knows this model, its
+        // number replaces the general hint, and keeping up needs no hint.
+        var gpu = WhisperRuntime.InspectGpu();
+        var used = TranscriptionSettingsStore.UsesEnglishMode(_options.EnglishMode, _options.TranscriptionLanguage,
+                                                              _options.EnglishModelPath)
+            ? _options.EnglishModelPath
+            : model.Path;
+        var measured = WhisperRuntime.SpeedOf(used, WhisperRuntime.PredictEngine(gpu)) is not null;
+        var slow = measured
+            ? WhisperRuntime.SpeedWarning(used, _options.TranscriptionLanguage)
+            : WhisperRuntime.GpuHint(gpu);
 
         _transcribeStatus.Text = (_transcriptionPreferred
             ? "Ready — words are recognised on this PC while you mark, and land in the Markdown "

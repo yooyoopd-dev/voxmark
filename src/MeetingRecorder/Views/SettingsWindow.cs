@@ -39,6 +39,7 @@ public sealed class SettingsWindow : ShellWindow
     private readonly TextBlock _modelName;
     private readonly TextBlock _modelStatus;
     private readonly TextBlock _gpuStatus;
+    private readonly TextBlock _speedStatus;
     private readonly TextBlock _cudaPath;
     private readonly Dropdown _language;
     private readonly Dropdown _engine;
@@ -114,6 +115,14 @@ public sealed class SettingsWindow : ShellWindow
         _modelName.TextTrimming = TextTrimming.CharacterEllipsis;
         _modelStatus = Ui.Wrap("", 11.5, Palette.TextMutedBrush);
         _gpuStatus = Ui.Wrap("", 11.5, Palette.TextMutedBrush);
+        _speedStatus = Ui.Wrap("", 11.5, Palette.TextMutedBrush);
+        SpeedTester.Changed += OnSpeedChanged;
+        Closed += (_, _) =>
+        {
+            SpeedTester.Changed -= OnSpeedChanged;
+            // A model, language or engine chosen here may be one nobody measured.
+            SpeedTester.StartIfNeeded();
+        };
         _cudaPath = Ui.Mono("—", 12.5, Palette.TextBodyBrush);
         _cudaPath.TextTrimming = TextTrimming.CharacterEllipsis;
 
@@ -125,7 +134,10 @@ public sealed class SettingsWindow : ShellWindow
         });
         _language.SelectionChanged += value =>
         {
-            if (value is string code) Speech(s => s.Language = code);
+            if (value is not string code) return;
+            Speech(s => s.Language = code);
+            // The automatic model depends on the language.
+            RefreshModel();
         };
         _language.Select(speech.Language);
         _language.DisplayText = TranscriptionSettingsStore.LanguageName(speech.Language);
@@ -394,10 +406,26 @@ public sealed class SettingsWindow : ShellWindow
     {
         var browse = Ui.MakeButton("Browse…", null, "ChipButton", (_, _) => BrowseForModel());
         browse.Margin = new Thickness(10, 0, 0, 0);
+        var automatic = Ui.MakeButton("Automatic", null, "LinkButton", (_, _) =>
+        {
+            Speech(s => s.ModelPath = "");
+            RefreshModel();
+        });
+        automatic.Margin = new Thickness(8, 0, 0, 0);
+        automatic.VerticalAlignment = VerticalAlignment.Center;
+        automatic.ToolTip = "Let VoxMark use the best model in the Models folder that keeps up on this PC";
 
         var modelRow = Ui.Columns(0,
             Ui.Vertical(2, Ui.Text("Speech model", 13.5, Palette.TextBrush), _modelName),
-            browse);
+            browse,
+            automatic);
+
+        var again = Ui.MakeButton("Measure again", null, "ChipButton", (_, _) => SpeedTester.StartOver());
+        again.Margin = new Thickness(10, 0, 0, 0);
+        again.VerticalAlignment = VerticalAlignment.Top;
+        var speedRow = Ui.Columns(0,
+            Ui.Vertical(4, Ui.Text("Speed on this PC", 13.5, Palette.TextBrush), _speedStatus),
+            again);
 
         var englishBrowse = Ui.MakeButton("Browse…", null, "ChipButton", (_, _) => BrowseForModel(english: true));
         englishBrowse.Margin = new Thickness(10, 0, 0, 0);
@@ -505,12 +533,11 @@ public sealed class SettingsWindow : ShellWindow
 
         var note = Ui.Wrap(
             "The model is a file you supply — VoxMark never downloads one and makes no network calls. " +
-            "Drop a ggml .bin into " + WhisperRuntime.ModelsFolder + " and it is found automatically; " +
-            "which file suits this PC depends on where it runs. With an NVIDIA GPU: ggml-large-v3-turbo-q8_0 " +
-            "for Korean and other languages, ggml-distil-large-v3.5 for English. On the CPU those usually cannot " +
-            "keep up and the live text skips parts, so use ggml-small-q8_0 (or ggml-small.en for English) as the " +
-            "speech model and set the larger one as the Final pass model, which transcribes the MP3 after the " +
-            "meeting. " +
+            "Put two ggml .bin files into " + WhisperRuntime.ModelsFolder + " and leave both models on automatic: " +
+            "for Korean and other languages ggml-large-v3-turbo-q8_0 and ggml-small-q8_0, for English " +
+            "ggml-distil-large-v3.5 and ggml-small.en. VoxMark times them on this PC, uses the most accurate one " +
+            "that keeps up during the meeting and the most accurate one of all when it transcribes the MP3 again. " +
+            "A model you choose yourself is never replaced. " +
             "Whether a given meeting transcribes is still the toggle on the setup screen. " +
             "Engine: CUDA is the fastest and needs NVIDIA's CUDA 12 runtime; Vulkan runs on any current " +
             "NVIDIA, Intel or AMD GPU with just its display driver; the CPU always works. An engine chosen " +
@@ -525,6 +552,7 @@ public sealed class SettingsWindow : ShellWindow
         // Grouped: which files, how a meeting is recognised, what it is told, where it runs.
         return Card(Ui.Vertical(0,
             Sub("Models"), Pad(modelRow), Pad(_modelStatus, 4), Ui.Rule(), Pad(englishModelRow),
+            Ui.Rule(), Pad(speedRow),
             Sub("Recognition"), Pad(languageRow), Ui.Rule(), Pad(englishModeRow), Pad(modeNote, 2), Ui.Rule(),
             Pad(accuracyRow), Ui.Rule(), Pad(finalPassRow), Ui.Rule(), Pad(finalModelRow),
             Sub("Dictionary"), Pad(vocabularyRow, 10),
@@ -713,10 +741,39 @@ public sealed class SettingsWindow : ShellWindow
         RefreshModel();
     }
 
+    /// <summary>A measurement started or ended, on a thread-pool thread.</summary>
+    private void OnSpeedChanged() => Dispatcher.InvokeAsync(RefreshModel);
+
+    /// <summary>One line per model: how it does live here, in minutes of text rather than ratios.</summary>
+    private void RefreshSpeed(TranscriptionSettingsStore.Settings settings)
+    {
+        var profile = SpeedStore.Load();
+        var lines = new List<string>();
+        foreach (var model in WhisperRuntime.KnownModels(settings).OrderBy(m => m.Size))
+        foreach (var engine in new[] { "CUDA", "Vulkan", "CPU" })
+        {
+            if (profile.Find(model, engine) is not { } speed) continue;
+            var rtf = ModelChoice.LiveRtf(speed, model.Name, settings.Language);
+            if (speed.Failed is null && rtf is null) continue;
+            var lost = rtf is { } value ? ModelChoice.LostMinutesPerHour(value) : 0;
+            lines.Add(WhisperRuntime.ShortModelName(model.Name) + " · " + engine + " · " + (speed.Failed is { } why
+                ? "not used: " + why
+                : rtf <= CpuTuning.KeepsUpRtf ? "keeps up live (" + (rtf!.Value * 60).ToString("0") + " s per minute)"
+                : lost < 1 ? "barely keeps up live"
+                : "too slow live, loses about " + lost.ToString("0") + " min of an hour"));
+        }
+
+        if (SpeedTester.Current is { } current) lines.Add("Measuring " + current + "…");
+        _speedStatus.Text = lines.Count > 0
+            ? string.Join("\n", lines)
+            : "Not measured yet. VoxMark times each model in the background while nothing is recording.";
+    }
+
     private void RefreshModel()
     {
         var settings = TranscriptionSettingsStore.Load();
-        var model = WhisperRuntime.ResolveModel(settings.ModelPath);
+        RefreshSpeed(settings);
+        var model = WhisperRuntime.ResolveModel(settings.ModelPath, settings.Language);
         if (string.IsNullOrWhiteSpace(settings.EnglishModelPath))
         {
             _englishModelName.Text = "Not set — English meetings run Standard";
@@ -724,30 +781,31 @@ public sealed class SettingsWindow : ShellWindow
         }
         else
         {
-            var english = WhisperRuntime.ResolveModel(settings.EnglishModelPath);
+            var english = WhisperRuntime.ResolveModel(settings.EnglishModelPath, "en");
             _englishModelName.Text = english.IsUsable ? english.Name : english.Name + " — " + english.Problem;
             _englishModelName.Foreground = english.IsUsable ? Palette.AccentTextBrush : Palette.WarnBrush;
         }
 
         if (string.IsNullOrWhiteSpace(settings.FinalModelPath))
         {
-            _finalModelName.Text = "Not set — the final pass uses the meeting's own model";
+            _finalModelName.Text = "Automatic — the most accurate model in the Models folder";
             _finalModelName.Foreground = Palette.TextMutedBrush;
         }
         else
         {
-            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath);
+            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath, settings.Language);
             _finalModelName.Text = final.IsUsable ? final.Name : final.Name + " — " + final.Problem;
             _finalModelName.Foreground = final.IsUsable ? Palette.AccentTextBrush : Palette.WarnBrush;
         }
 
-        _modelName.Text = model.Path.Length > 0 ? model.Name : "None found";
+        _modelName.Text = model.Path.Length == 0 ? "None found"
+            : model.Name + (string.IsNullOrWhiteSpace(settings.ModelPath) ? "  (automatic)" : "");
         _modelName.Foreground = model.IsUsable ? Palette.AccentTextBrush : Palette.TextMutedBrush;
 
         // LoadedRuntimeLabel is deliberately not shown here: nothing has built
         // a factory yet on this screen, so it would read "not loaded" beside a
         // model that is in fact ready.
-        var trouble = model.Problem ?? model.Warning;
+        var trouble = model.Problem ?? model.Warning ?? WhisperRuntime.SpeedWarning(model.Path, settings.Language);
         _modelStatus.Text = trouble ??
             "Ready — turn Live transcription on for a meeting and the words are recognised on this PC.";
         _modelStatus.Foreground = trouble is null ? Palette.TextMutedBrush : Palette.WarnBrush;
@@ -803,6 +861,7 @@ public sealed class SettingsWindow : ShellWindow
         if (dialog.ShowDialog(this) != true) return;
 
         Speech(s => s.CudaPath = dialog.FolderName);
+        ForgetCudaSpeed();
 
         // On the search path immediately, so the status line below reports
         // what the next recording will actually find rather than what the
@@ -817,9 +876,13 @@ public sealed class SettingsWindow : ShellWindow
             ready ? Palette.GoodBrush : Palette.WarnBrush);
     }
 
+    /// <summary>Other libraries may load where the last ones did not.</summary>
+    private static void ForgetCudaSpeed() => SpeedStore.Update(p => p.Entries.RemoveAll(e => e.Engine == "CUDA"));
+
     private void ResetCudaFolder()
     {
         Speech(s => s.CudaPath = "");
+        ForgetCudaSpeed();
         WhisperRuntime.UseCudaFolder();
         RefreshModel();
         Say("Back to " + WhisperRuntime.DefaultCudaFolder + ".", Palette.GoodBrush);

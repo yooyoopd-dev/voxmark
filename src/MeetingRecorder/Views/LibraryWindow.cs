@@ -96,6 +96,10 @@ public sealed class LibraryWindow : ShellWindow
         SetBody(body);
 
         Loaded += (_, _) => Reload();
+#if !VOXMARK_LITE
+        // Models this PC has not tried yet, measured while nothing records (#75).
+        Loaded += (_, _) => SpeedTester.StartIfNeeded();
+#endif
         Activated += (_, _) => Reload();
         KeyDown += OnKeyDown;
     }

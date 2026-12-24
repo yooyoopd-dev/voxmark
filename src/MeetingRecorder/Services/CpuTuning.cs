@@ -60,30 +60,38 @@ public static class CpuTuning
     }
 
     /// <summary>Physical cores on this PC, or 0 when Windows will not say.</summary>
-    public static int PhysicalCores()
+    public static int PhysicalCores() => Cores().All;
+
+    /// <summary>
+    /// Every physical core, and how many are of the fastest kind — fewer on a
+    /// CPU that mixes performance and efficiency cores, where only a
+    /// measurement tells which count is faster. Zeros when unknown.
+    /// </summary>
+    public static (int All, int Fastest) Cores()
     {
         try
         {
             const int relationProcessorCore = 0;
             uint length = 0;
             GetLogicalProcessorInformationEx(relationProcessorCore, IntPtr.Zero, ref length);
-            if (length == 0) return 0;
+            if (length == 0) return (0, 0);
 
             var buffer = Marshal.AllocHGlobal((int)length);
             try
             {
-                if (!GetLogicalProcessorInformationEx(relationProcessorCore, buffer, ref length)) return 0;
+                if (!GetLogicalProcessorInformationEx(relationProcessorCore, buffer, ref length)) return (0, 0);
 
-                // One variable-length record per core; the second field is its size.
-                var cores = 0;
+                // One variable-length record per core: the relationship, the
+                // record's size, flags, then the efficiency class (higher is faster).
+                var classes = new List<byte>();
                 for (var at = 0; at < (int)length;)
                 {
                     var size = Marshal.ReadInt32(buffer, at + 4);
-                    if (size <= 0) return 0;
-                    cores++;
+                    if (size <= 0) return (0, 0);
+                    classes.Add(Marshal.ReadByte(buffer, at + 9));
                     at += size;
                 }
-                return cores;
+                return (classes.Count, classes.Count(c => c == classes.Max()));
             }
             finally
             {
@@ -92,7 +100,7 @@ public static class CpuTuning
         }
         catch (Exception)
         {
-            return 0;
+            return (0, 0);
         }
     }
 

@@ -32,6 +32,27 @@ public static class WerScorer
               Normalise(hypothesis).Replace(" ", "").Select(c => c.ToString()).ToArray());
 
     /// <summary>
+    /// Word difference between two transcripts of one meeting, added up over
+    /// five-minute stretches: aligned whole, a long meeting would need
+    /// gigabytes. A sentence on a stretch's edge can count on both sides.
+    /// </summary>
+    public static double Difference(IEnumerable<(double Start, string Text)> reference,
+                                    IEnumerable<(double Start, string Text)> hypothesis)
+    {
+        static ILookup<int, string> Stretches(IEnumerable<(double Start, string Text)> lines) =>
+            lines.ToLookup(l => (int)(l.Start / 300), l => l.Text);
+        var (r, h) = (Stretches(reference), Stretches(hypothesis));
+        int words = 0, wrong = 0;
+        foreach (var at in r.Select(g => g.Key).Union(h.Select(g => g.Key)))
+        {
+            var score = Wer(string.Join(' ', r[at]), string.Join(' ', h[at]));
+            words += score.Reference;
+            wrong += score.Substitutions + score.Deletions + score.Insertions;
+        }
+        return words == 0 ? 0 : wrong / (double)words;
+    }
+
+    /// <summary>
     /// Share of the vocabulary terms in the reference that the hypothesis also
     /// has, counted per occurrence. Null when the reference holds none.
     /// </summary>

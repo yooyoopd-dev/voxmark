@@ -67,11 +67,28 @@ public static class FinalTranscriber
     /// </summary>
     public const double DefaultMinChunk = 16, DefaultMaxChunk = 28;
 
-    /// <summary>What a pass would use: model, language and a notice when the Settings choice was set aside.</summary>
-    public sealed record Plan(WhisperRuntime.ModelResult Model, string Language, bool SeparateModel, string? Notice);
+    /// <summary>
+    /// What a pass would use: model, language and a notice when the Settings
+    /// choice was set aside. <c>Automatic</c> means VoxMark picked a better
+    /// model than the live one from the folder.
+    /// </summary>
+    public sealed record Plan(WhisperRuntime.ModelResult Model, string Language, bool SeparateModel, string? Notice,
+                              bool Automatic = false);
+
+    /// <summary>
+    /// Seconds the pass should take here, or null when this model was never
+    /// measured. The last pass is the best guide; the speed test's live
+    /// figure is close, since longer chunks make up for the beam search.
+    /// </summary>
+    public static double? EstimateSeconds(RecordingSession session, Plan plan)
+    {
+        var speed = WhisperRuntime.SpeedOf(plan.Model.Path, WhisperRuntime.PredictEngine(WhisperRuntime.InspectGpu()));
+        return (speed?.FinalRtf ?? speed?.ShortRtf ?? speed?.FullRtf) * session.AudioDurationSeconds;
+    }
 
     /// <summary>
     /// Model order: retranscribe.json, then Settings' final pass model, then
+    /// the most accurate file in the Models folder if it beats the live one, then
     /// the model this meeting was transcribed with (the session's own options,
     /// not today's Settings). An English-only final model is not used for a
     /// meeting in another language.
@@ -84,15 +101,15 @@ public static class FinalTranscriber
         var english = TranscriptionSettingsStore.UsesEnglishMode(options.EnglishMode, options.TranscriptionLanguage,
                                                                  options.EnglishModelPath);
         var language = english ? "en" : options.TranscriptionLanguage;
-        var liveModel = WhisperRuntime.ResolveModel(english ? options.EnglishModelPath : options.WhisperModelPath);
+        var liveModel = WhisperRuntime.ResolveModel(english ? options.EnglishModelPath : options.WhisperModelPath, language);
 
         if (!string.IsNullOrWhiteSpace(o.Model))
-            return new Plan(WhisperRuntime.ResolveModel(o.Model), language, true, null);
+            return new Plan(WhisperRuntime.ResolveModel(o.Model, language), language, true, null);
 
         if (!string.IsNullOrWhiteSpace(settings.FinalModelPath))
         {
-            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath);
-            var englishOnly = IsEnglishOnly(final.Name);
+            var final = WhisperRuntime.ResolveModel(settings.FinalModelPath, language);
+            var englishOnly = ModelChoice.IsEnglishOnly(final.Name);
             if (englishOnly && !string.Equals(language, "en", StringComparison.OrdinalIgnoreCase))
                 return new Plan(liveModel, language, false,
                     final.Name + " is English-only and this meeting is not English — using the meeting's own model.");
@@ -102,12 +119,13 @@ public static class FinalTranscriber
             return new Plan(final, language, true, null);
         }
 
+        var engine = WhisperRuntime.PredictEngine(WhisperRuntime.InspectGpu());
+        if (ModelChoice.PickFinal(WhisperRuntime.FolderModels(), SpeedStore.Load(), engine, language, liveModel.Name)
+                is { } better && WhisperRuntime.ResolveModel(better.Path, language) is { IsUsable: true } best)
+            return new Plan(best, language, true, null, Automatic: true);
+
         return new Plan(liveModel, language, false, null);
     }
-
-    private static bool IsEnglishOnly(string name) =>
-        name.Contains(".en", StringComparison.OrdinalIgnoreCase) ||
-        name.Contains("distil", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The result of a run: an error sentence, or the summary line for the operator.</summary>
     public sealed record Result(string? Error, string? Summary);
@@ -117,6 +135,9 @@ public static class FinalTranscriber
     /// </summary>
     public static Result Run(RecordingSession session, Action<string> progress, CancellationToken cancel)
     {
+        // It would take the same cores and be measured wrong.
+        SpeedTester.Stop();
+
         try
         {
             if (WhisperRuntime.Probe() is { } runtimeProblem) return new Result(runtimeProblem, null);
@@ -236,6 +257,24 @@ public static class FinalTranscriber
                 ["dictionaryFixes"] = gate.DictionaryFixes, ["separateModel"] = plan.SeparateModel,
                 ["shortWindow"] = window?.IsShort == true, ["threads"] = WhisperRuntime.Threads,
             };
+            // How far the two passes disagree. A jump from one meeting to the
+            // next says something changed; the number itself is no error rate.
+            if (session.Transcript.Count > 0)
+            {
+                var difference = WerScorer.Difference(
+                    TranscriptStore.Replay(session.FinalTranscriptPath).Select(s => (s.StartSeconds, s.Text)),
+                    session.Transcript.Select(s => (s.StartSeconds, s.Text)));
+                run["liveDifference"] = difference;
+                AppPaths.Note("Final pass: " + (difference * 100).ToString("0") + " % of the words differ from the live text.");
+            }
+            if (decoded >= 60 && WhisperRuntime.FileOf(model.Path) is { } measured)
+            {
+                SpeedStore.Update(p =>
+                {
+                    var entry = p.FindOrAdd(measured, WhisperRuntime.LoadedRuntimeLabel);
+                    entry.FinalRtf = SpeedProfile.Blend(entry.FinalRtf, rtf);
+                });
+            }
             File.WriteAllText(Path.Combine(session.SessionFolder, "final-run.json"),
                 JsonSerializer.Serialize(run, new JsonSerializerOptions { WriteIndented = true }));
             var summary = WhisperRuntime.ShortModelName(model.Name) + " / " + (language.Length > 0 ? language : "en") +

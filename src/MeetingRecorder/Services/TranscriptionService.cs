@@ -96,6 +96,13 @@ public sealed class TranscriptionService : IDisposable
     private EncoderWindow? _window;
 
     private int _threads;
+    private bool _beam;
+
+    /// <summary>What the speed test measured for this model on the engine that loaded, or null.</summary>
+    private SpeedProfile.Entry? _speed;
+
+    /// <summary>Audio decoded and the time it took, apart for the full and the short encoder window.</summary>
+    private double _fullAudio, _fullCompute, _shortAudio, _shortCompute;
 
     /// <summary>Resolved by <see cref="Prepare"/>, loaded by <see cref="Begin"/>.</summary>
     private WhisperRuntime.ModelResult? _model;
@@ -213,7 +220,7 @@ public sealed class TranscriptionService : IDisposable
         {
             if (WhisperRuntime.Probe() is { } runtimeProblem) return Fault(runtimeProblem);
 
-            var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath);
+            var model = WhisperRuntime.ResolveModel(_options.WhisperModelPath, _options.TranscriptionLanguage);
             _english = false;
             if (string.Equals(_options.EnglishMode, "english", StringComparison.OrdinalIgnoreCase))
             {
@@ -223,7 +230,7 @@ public sealed class TranscriptionService : IDisposable
                         ? "No English model is set — running Standard."
                         : "English mode is for English meetings — running Standard.";
                 }
-                else if (WhisperRuntime.ResolveModel(_options.EnglishModelPath) is { IsUsable: true } englishModel)
+                else if (WhisperRuntime.ResolveModel(_options.EnglishModelPath, "en") is { IsUsable: true } englishModel)
                 {
                     model = englishModel;
                     _english = true;
@@ -235,6 +242,11 @@ public sealed class TranscriptionService : IDisposable
             }
             if (!model.IsUsable) return Fault(model.Problem ?? "No speech model is available.");
             _model = model;
+
+            // The session remembers the model it really used. Left empty, the
+            // final pass would pick again later, from whatever is in the
+            // folder and measured by then.
+            if (!_english && string.IsNullOrWhiteSpace(_options.WhisperModelPath)) _options.WhisperModelPath = model.Path;
 
             // Set before any audio can arrive: Push uses it to decide whether
             // a buffer needs re-stretching, and a wrong rate here would
@@ -290,10 +302,14 @@ public sealed class TranscriptionService : IDisposable
             });
 
             var onGpu = !string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase);
-            _minChunkSeconds = onGpu ? GpuMinChunkSeconds : CpuTuning.MinChunkSeconds;
+            // Integrated graphics can be as slow as the CPU, and then need the
+            // CPU's settings: fewer, longer chunks and no beam search.
+            _speed = WhisperRuntime.SpeedOf(model.Path, WhisperRuntime.LoadedRuntimeLabel);
+            var fastGpu = onGpu && !ModelChoice.IsSlowGpu(_speed);
+            _minChunkSeconds = fastGpu ? GpuMinChunkSeconds : CpuTuning.MinChunkSeconds;
             _maxChunkSeconds = _english
-                ? (onGpu ? EnglishGpuMaxChunkSeconds : EnglishCpuMaxChunkSeconds)
-                : (onGpu ? GpuMaxChunkSeconds : CpuTuning.MaxChunkSeconds);
+                ? (fastGpu ? EnglishGpuMaxChunkSeconds : EnglishCpuMaxChunkSeconds)
+                : (fastGpu ? GpuMaxChunkSeconds : CpuTuning.MaxChunkSeconds);
             var language = _english ? "en" : _options.TranscriptionLanguage;
 
             // The vocabulary becomes whisper's initial prompt: text the
@@ -322,10 +338,11 @@ public sealed class TranscriptionService : IDisposable
             {
                 "best" => true,
                 "fast" => false,
-                _ => onGpu,
+                _ => fastGpu,
             };
+            _beam = beam;
             _threads = WhisperRuntime.Threads;
-            _window = onGpu ? null : new EncoderWindow(CpuTuning.ShortWindowIsFree(language, model.Name));
+            _window = onGpu ? null : new EncoderWindow(ModelChoice.UseShortWindow(_speed, model.Name, language));
             _decoder = new ChunkDecoder(_factory, new ChunkDecoder.Settings(language, prompt, beam, _threads),
                                         OnSegment, _window, AppPaths.Note);
 
@@ -730,7 +747,20 @@ public sealed class TranscriptionService : IDisposable
         _decoding = true;
         try
         {
-            _decoder.Process(Resample(chunk));
+            var samples = Resample(chunk);
+            var isShort = _window?.IsShort == true;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            _decoder.Process(samples);
+            if (isShort)
+            {
+                _shortAudio += _chunkDurationSeconds;
+                _shortCompute += watch.Elapsed.TotalSeconds;
+            }
+            else
+            {
+                _fullAudio += _chunkDurationSeconds;
+                _fullCompute += watch.Elapsed.TotalSeconds;
+            }
         }
         catch (Exception ex)
         {
@@ -862,6 +892,44 @@ public sealed class TranscriptionService : IDisposable
         catch (Exception)
         {
             // Nothing useful to do; the session is already being finalised.
+        }
+
+        RememberSpeed();
+    }
+
+    /// <summary>
+    /// Feed this meeting's real speed back into the measurements, so the next
+    /// one picks its model with whatever else this PC runs in meetings
+    /// counted in. Too little audio says nothing.
+    /// </summary>
+    private void RememberSpeed()
+    {
+        try
+        {
+            const double enough = 300;
+            if (_model is not { } model || WhisperRuntime.FileOf(model.Path) is not { } file) return;
+            double? full = _fullAudio >= enough ? _fullCompute / _fullAudio : null;
+            double? shorter = _shortAudio >= enough ? _shortCompute / _shortAudio : null;
+            if (full is null && shorter is null) return;
+
+            var engine = WhisperRuntime.LoadedRuntimeLabel;
+            AppPaths.Note("Live recognition ran at " + (shorter ?? full)!.Value.ToString("0.00") +
+                          " of real time with " + model.Name + " on " + engine + ".");
+
+            // A GPU is measured without beam search, so a beam's time only
+            // counts once it shows the GPU not keeping up.
+            if (engine != "CPU" && _beam && !(full > CpuTuning.KeepsUpRtf)) return;
+
+            SpeedStore.Update(p =>
+            {
+                var entry = p.FindOrAdd(file, engine);
+                if (full is { } f) entry.FullRtf = SpeedProfile.Blend(entry.FullRtf, f);
+                if (shorter is { } s) entry.ShortRtf = SpeedProfile.Blend(entry.ShortRtf, s);
+            });
+        }
+        catch (Exception)
+        {
+            // A lost measurement is taken again.
         }
     }
 

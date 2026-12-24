@@ -95,6 +95,8 @@
          Ultra. About 21 MB of DLL, extracted to runtimes/vulkan/win-x64.
          Tried after CUDA and before the CPU — see WhisperRuntime.UseEngine. -->
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.8.1" />
+    <!-- One spoken sentence per language, for Services/SpeedTest.cs. -->
+    <EmbeddedResource Include="SpeedTest\*.wav" LogicalName="speedtest.%(Filename).wav" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsLiteEdition)' == 'true'">
@@ -106,6 +108,8 @@
     <Compile Remove="Services\TranscriptionService.cs" />
     <Compile Remove="Services\FinalTranscriber.cs" />
     <Compile Remove="Services\ChunkDecoder.cs" />
+    <Compile Remove="Services\SpeedTest.cs" />
+    <Compile Remove="Services\SpeedTester.cs" />
   </ItemGroup>
 
 </Project>
