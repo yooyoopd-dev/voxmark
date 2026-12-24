@@ -160,9 +160,18 @@ public static class FinalTranscriber
 
             double chunkStart = 0, chunkLength = 0;
             var pending = new List<TranscriptSegment>();
-            using var processor = TranscriptionService.ConfigureBuilder(factory.CreateBuilder(), language, prompt, beam,
-                    noContext: o.Context != true, temperature: o.Temperature)
-                .WithSegmentEventHandler(data =>
+            // On the CPU the encoder runs over the chunk instead of the full
+            // 30 s window, which halves an hours-long wait. Where that costs
+            // words, Accuracy "best" buys them back with the time.
+            var best = string.Equals((settings.Accuracy ?? "auto").Trim(), "best", StringComparison.OrdinalIgnoreCase);
+            var onCpu = string.Equals(WhisperRuntime.LoadedRuntimeLabel, "CPU", StringComparison.OrdinalIgnoreCase);
+            var window = onCpu && (!best || CpuTuning.ShortWindowIsFree(language, model.Name))
+                ? new EncoderWindow(always: true)
+                : null;
+            using var decoder = new ChunkDecoder(factory,
+                new ChunkDecoder.Settings(language, prompt, beam, WhisperRuntime.Threads,
+                                          NoContext: o.Context != true, Temperature: o.Temperature),
+                data =>
                 {
                     try
                     {
@@ -171,8 +180,8 @@ public static class FinalTranscriber
                             pending.Add(s);
                     }
                     catch (Exception) { }
-                })
-                .Build();
+                },
+                window, AppPaths.Note);
 
             using var store = new TranscriptStore(session.FinalTranscriptPath);
             var parts = session.EffectiveParts();
@@ -199,7 +208,7 @@ public static class FinalTranscriber
                         silentSkipped += chunkLength;
                     else
                     {
-                        processor.Process(audio.AsSpan(start, length).ToArray());
+                        decoder.Process(audio.AsSpan(start, length).ToArray());
                         chunks++;
                     }
                     foreach (var s in pending) store.Append(s);
@@ -225,6 +234,7 @@ public static class FinalTranscriber
                 ["resumedFrom"] = resumeFrom, ["chunks"] = chunks, ["silentSkippedSeconds"] = silentSkipped,
                 ["suppressed"] = gate.Suppressed, ["repeated"] = gate.Repeated, ["collapsed"] = gate.Collapsed,
                 ["dictionaryFixes"] = gate.DictionaryFixes, ["separateModel"] = plan.SeparateModel,
+                ["shortWindow"] = window?.IsShort == true, ["threads"] = WhisperRuntime.Threads,
             };
             File.WriteAllText(Path.Combine(session.SessionFolder, "final-run.json"),
                 JsonSerializer.Serialize(run, new JsonSerializerOptions { WriteIndented = true }));

@@ -99,11 +99,16 @@ model file, which is a single `.bin`. The usual source is Hugging Face's
 repository. On a machine with no access, download it somewhere that has
 access and copy the file across.
 
-| Model | File | Size | Good for |
+| Meeting | With an NVIDIA GPU | Without one: live | Without one: after the meeting |
 |---|---|---|---|
-| `base.en` | `ggml-base.en.bin` | ~150 MB | Any laptop, CPU is fine |
-| `small.en` | `ggml-small.en.bin` | ~490 MB | **Start here** on a GPU |
-| `medium.en` | `ggml-medium.en.bin` | ~1.5 GB | Best accuracy, needs the GPU |
+| Korean, other languages | `ggml-large-v3-turbo-q8_0.bin` (~870 MB) | `ggml-small-q8_0.bin` (~260 MB) | `ggml-large-v3-turbo-q8_0.bin` |
+| English | `ggml-distil-large-v3.5.bin` (~1.5 GB, below) | `ggml-small.en.bin` (~490 MB) | `ggml-distil-large-v3.5.bin` |
+
+**Without an NVIDIA GPU** a large model usually cannot keep up, and the live
+text then skips parts of the meeting (the MP3 never does). Use the small model
+as the speech model and set the large one as **Settings → Final pass model**:
+when live text is missing, the screen after Stop offers to transcribe the MP3
+again. Expect that to take a while, possibly longer than the meeting.
 
 The `.en` models are English-only and noticeably better at English than the
 multilingual ones of the same size.

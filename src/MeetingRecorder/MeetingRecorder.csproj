@@ -98,13 +98,14 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsLiteEdition)' == 'true'">
-    <!-- The only two files that name a Whisper.net type. Everything else
+    <!-- The only files that name a Whisper.net type. Everything else
          about the transcript — the model, the journal, the mark mapping, the
          Markdown section — compiles into Lite too, so a session recorded on
          a Full machine still opens and exports correctly here. -->
     <Compile Remove="Services\WhisperRuntime.cs" />
     <Compile Remove="Services\TranscriptionService.cs" />
     <Compile Remove="Services\FinalTranscriber.cs" />
+    <Compile Remove="Services\ChunkDecoder.cs" />
   </ItemGroup>
 
 </Project>

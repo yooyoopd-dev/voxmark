@@ -1,0 +1,6 @@
+jiwer==4.0.0
+numpy==2.2.6
+pyarrow==21.0.0
+scipy==1.15.3
+soundfile==0.13.1
+whisper_normalizer==0.1.12

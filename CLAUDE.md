@@ -89,7 +89,7 @@ interaction rule.
     app-wide settings, in `%LocalAppData%` — see "Settings vs. Setup").
     Speech recognition adds `WhisperRuntime` (finds the natives and the model
     file) and `TranscriptionService` (the pipeline) — **the only files
-    that name a Whisper.net type, with `FinalTranscriber`, and the only three Lite removes from
+    that name a Whisper.net type, with `FinalTranscriber` and `ChunkDecoder`, and the only four Lite removes from
     compilation**; plus `TranscriptStore` (`transcript.jsonl`, fsync per
     segment), `TranscriptMapper` (segment → mark attribution) and
     `TranscriptionSettingsStore`, all of which build into both editions so
@@ -296,6 +296,9 @@ list and the sections it touches as each issue lands.
   every minute while recording.
 - **#33 Post-recording flow** — finishing the export screen around the
   final pass below; live corrections offered as dictionary rules first.
+- **#75 Speed test and automatic model choice** — the app measures this PC
+  with `--speed-test` and picks the live and final models when none is set.
+  See `docs/cpu-accuracy-plan.md`, D and E.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
 
@@ -425,9 +428,26 @@ they are properties of the machine and the company, not of a meeting:
 - **Chunk lengths follow the engine.** whisper.cpp pads every chunk to its 30 s
   window before the encoder sees it, so the encoder costs the same for 6 s of
   speech as for 20. On the CPU, where the encoder dominates, the chunker uses
-  10–22 s instead of the GPU's 6–18 (`CpuMinChunkSeconds` and friends) —
+  10–22 s instead of the GPU's 6–18 (`CpuTuning.MinChunkSeconds`) —
   fewer encoder passes per minute of meeting, at the price of latency the CPU
   strip was already paying. A marked handover still cuts early.
+
+- **The CPU encoder runs over the chunk, not over 30 s (#74).** On the CPU
+  engine only, `ChunkDecoder` sets `audio_ctx` to the chunk's length plus 256
+  positions, which halves the time. It cost nothing measurable in Korean or
+  with small.en, so those always use it; everything else switches
+  (`EncoderWindow`) only once the last minute ran above 0.65 of real time,
+  because dropped audio costs more than the 0–2 points it loses. The final
+  pass uses it on the CPU too, except with Accuracy `best`. The window is
+  fixed when a processor is built, so each chunk builds its own, and a
+  failure falls back to the full window. Threads on the CPU start at the
+  physical core count (minus one from six up), not logical minus two.
+
+**Changes here are scored, not guessed.** `ChunkDecoder` is the one place the
+decoder is configured, used by live, the final pass and `tests/accuracy`,
+which CI runs against the base branch on 30 minutes of audio per language
+(`accuracy.yml`, #72). The operator cannot test every build, so keep that
+path shared; `docs/cpu-accuracy-plan.md` holds the measurements.
 
 **No context between chunks** (`WithNoContext`). Carrying the previous
 chunk's text into the next is how one repeated or invented sentence feeds
@@ -535,7 +555,7 @@ or `… / standard`). `FinalPass` is stored for #30 and does nothing yet.
 
 ### Final pass (#30) and scoring (#31)
 
-`FinalTranscriber` (Full only, the third file Lite removes) decodes the MP3s
+`FinalTranscriber` (Full only) decodes the MP3s
 again after Stop — the live processor is already disposed — with chunks of
 16–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
 `transcript.final.jsonl`. It is only more accurate than live if it uses a
@@ -564,7 +584,10 @@ to the final journal once one exists (`TranscriptPath`, `ReviewTranscript`),
 so they reach `_final.md` only. `CompareWindow` shows the same comparison
 side by side, from the Final pass card and the Library row; it names no
 Whisper.net type, so Lite opens it. Offered on the export screen when Settings' `FinalPass` is `ask`,
-started by itself on `auto`. `Documents\VoxMark\retranscribe.json` overrides
+started by itself on `auto`, and offered whatever it says when live text is
+missing (`TranscriptionDroppedSeconds`, which includes what was still queued
+when Stop's wait ran out, #73) — a slow PC must not end a meeting with holes
+nobody mentioned. `Documents\VoxMark\retranscribe.json` overrides
 model, chunk lengths, beam, prompt, context, temperature and label for test
 runs (and shows a "Test transcription" button); `nst` is read and ignored,
 since Whisper.net 1.8.1 has no option for it. Engine, elapsed time and RTF go
@@ -582,14 +605,15 @@ Two exes from this one source tree, selected by an MSBuild property:
 ```
 
 Lite defines `VOXMARK_LITE`, references none of the Whisper packages, and
-`<Compile Remove>`s `WhisperRuntime.cs` and `TranscriptionService.cs`. Its
+`<Compile Remove>`s `WhisperRuntime.cs`, `TranscriptionService.cs`,
+`FinalTranscriber.cs` and `ChunkDecoder.cs`. Its
 Setup screen has no transcription row at all — **compiled out, not greyed
 out**, which is the user's explicit choice: an operator who only ever marks
 speakers should see the screen they already know.
 
 Keep the `#if !VOXMARK_LITE` surface as small as it is now — three regions in
 `SetupWindow`, three in `RecordingWindow`, three in `ExportWindow` (the final
-pass), and the three removed files. Anything
+pass), and the four removed files. Anything
 that does not name a Whisper.net type belongs in both editions, so that a
 session recorded on a Full machine still opens, exports and reads correctly
 in Lite.

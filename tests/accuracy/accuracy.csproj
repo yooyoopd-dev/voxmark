@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs the app's own recognition code over a WAV file, on the CPU engine.
+       See README.md. AppSrc points at another checkout's src/MeetingRecorder
+       to score that version instead. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AppSrc Condition="'$(AppSrc)' == ''">$(MSBuildThisFileDirectory)../../src/MeetingRecorder</AppSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(AppSrc)/Services/ChunkPlanner.cs" Link="App/ChunkPlanner.cs" />
+    <Compile Include="$(AppSrc)/Services/ChunkDecoder.cs" Link="App/ChunkDecoder.cs" />
+    <Compile Include="$(AppSrc)/Services/CpuTuning.cs" Link="App/CpuTuning.cs" />
+    <Compile Include="$(AppSrc)/Services/SegmentGate.cs" Link="App/SegmentGate.cs" />
+    <Compile Include="$(AppSrc)/Services/RepeatCollapser.cs" Link="App/RepeatCollapser.cs" />
+    <Compile Include="$(AppSrc)/Models/TranscriptSegment.cs" Link="App/TranscriptSegment.cs" />
+    <PackageReference Include="Whisper.net" Version="1.8.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.8.1" />
+  </ItemGroup>
+
+</Project>
