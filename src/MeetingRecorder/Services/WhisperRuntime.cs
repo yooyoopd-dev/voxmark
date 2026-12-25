@@ -8,7 +8,7 @@ namespace MeetingRecorder.Services;
 /// <summary>
 /// Finds the two things speech recognition needs before it can start: the
 /// whisper.cpp native libraries, and a model file. Full edition only — this
-/// is one of the two files that names a Whisper.net type, and the Lite build
+/// is one of the few files that name a Whisper.net type, and the Lite build
 /// removes it from compilation entirely.
 ///
 /// Both lookups report failure as a message rather than an exception, because
@@ -197,34 +197,86 @@ public static class WhisperRuntime
     }
 
     /// <summary>
-    /// Settle on a model file. An explicit path wins; otherwise the newest
-    /// <c>*.bin</c> in <see cref="ModelsFolder"/>, so dropping a file in that
-    /// folder is all the setup there is.
+    /// Settle on a model file. An explicit path wins; otherwise the best
+    /// model in <see cref="ModelsFolder"/> that keeps up on this PC in this
+    /// language (<see cref="ModelChoice.PickLive"/>), so dropping files in
+    /// that folder is all the setup there is. A folder holding nothing the
+    /// ranking knows gives its newest file.
     /// </summary>
-    public static ModelResult ResolveModel(string? preferredPath)
+    public static ModelResult ResolveModel(string? preferredPath, string? language)
     {
         if (!string.IsNullOrWhiteSpace(preferredPath)) return Inspect(preferredPath.Trim());
 
-        try
+        var models = FolderModels();
+        if (models.Count > 0)
         {
-            if (Directory.Exists(ModelsFolder))
-            {
-                var newest = new DirectoryInfo(ModelsFolder)
-                    .EnumerateFiles("*.bin")
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .FirstOrDefault();
-                if (newest is not null) return Inspect(newest.FullName);
-            }
-        }
-        catch (Exception)
-        {
-            // Fall through to the "no model" message, which names the folder.
+            var pick = ModelChoice.PickLive(models, SpeedStore.Load(), PredictEngine(InspectGpu()), language)
+                       ?? models.MaxBy(m => m.Modified);
+            return Inspect(pick.Path);
         }
 
         return new ModelResult("", "", 
             "No speech model found. Put a whisper ggml model (a .bin file, e.g. ggml-small.en.bin) " +
             "in " + ModelsFolder + ", or pick one with Browse. VoxMark never downloads it for you.");
     }
+
+    /// <summary>The model files in <see cref="ModelsFolder"/>, leaving out downloads that never finished.</summary>
+    public static List<ModelChoice.ModelFile> FolderModels()
+    {
+        try
+        {
+            if (Directory.Exists(ModelsFolder))
+            {
+                return new DirectoryInfo(ModelsFolder).EnumerateFiles("*.bin")
+                    .Where(f => f.Length >= SmallestModel)
+                    .Select(f => new ModelChoice.ModelFile(f.FullName, f.Name, f.Length, f.LastWriteTimeUtc))
+                    .ToList();
+            }
+        }
+        catch (Exception)
+        {
+            // The same as an empty folder: the "no model" message names it.
+        }
+        return new List<ModelChoice.ModelFile>();
+    }
+
+    /// <summary>Everything a meeting on this PC could use: the folder, and the files Settings names.</summary>
+    public static List<ModelChoice.ModelFile> KnownModels(TranscriptionSettingsStore.Settings settings)
+    {
+        var models = FolderModels();
+        foreach (var path in new[] { settings.ModelPath, settings.EnglishModelPath, settings.FinalModelPath })
+        {
+            if (FileOf(path) is { } file && models.All(m => m.Name != file.Name || m.Size != file.Size)) models.Add(file);
+        }
+        return models;
+    }
+
+    /// <summary>The file behind a path, or null when it is not a usable model.</summary>
+    public static ModelChoice.ModelFile? FileOf(string? path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            var info = new FileInfo(path.Trim());
+            return info.Exists && info.Length >= SmallestModel
+                ? new ModelChoice.ModelFile(info.FullName, info.Name, info.Length, info.LastWriteTimeUtc)
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What was measured for this file on this engine, or null.</summary>
+    public static SpeedProfile.Entry? SpeedOf(string? path, string engine) =>
+        FileOf(path) is { } file ? SpeedStore.Load().Find(file, engine) : null;
+
+    /// <summary>
+    /// The smallest real whisper model is ~75 MB; anything under this is a
+    /// stub, a download that stopped, or the wrong file.
+    /// </summary>
+    private const long SmallestModel = 1024 * 1024;
 
     private static ModelResult Inspect(string path)
     {
@@ -233,9 +285,7 @@ public static class WhisperRuntime
             var info = new FileInfo(path);
             if (!info.Exists) return new ModelResult(path, Path.GetFileName(path), "That model file no longer exists.");
 
-            // The smallest real whisper model is ~75 MB; anything this size
-            // is a stub, a download that stopped, or the wrong file.
-            if (info.Length < 1024 * 1024)
+            if (info.Length < SmallestModel)
             {
                 return new ModelResult(path, info.Name,
                     "That file is only " + (info.Length / 1024) + " KB — too small to be a whisper model. " +
@@ -306,6 +356,11 @@ public static class WhisperRuntime
 
             RuntimeOptions.RuntimeLibraryOrder = (preference ?? "auto").Trim().ToLowerInvariant() switch
             {
+                // The speed test found Vulkan slower than the CPU here, or broken.
+                "auto" when CpuBeatsVulkan() => new List<RuntimeLibrary>
+                {
+                    RuntimeLibrary.Cuda, RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx,
+                },
                 "cuda" => new List<RuntimeLibrary> { RuntimeLibrary.Cuda, RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx },
                 "vulkan" => new List<RuntimeLibrary> { RuntimeLibrary.Vulkan, RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx },
                 "cpu" => new List<RuntimeLibrary> { RuntimeLibrary.Cpu, RuntimeLibrary.CpuNoAvx },
@@ -327,9 +382,40 @@ public static class WhisperRuntime
     {
         get
         {
-            var engine = (TranscriptionSettingsStore.Load().Engine ?? "auto").Trim().ToLowerInvariant();
+            var engine = (EngineOverride ?? TranscriptionSettingsStore.Load().Engine ?? "auto").Trim().ToLowerInvariant();
             return Engines.Contains(engine) ? engine : "auto";
         }
+    }
+
+    /// <summary>The engine a speed-test process was told to measure, in place of the setting.</summary>
+    internal static string? EngineOverride { get; set; }
+
+    /// <summary>
+    /// Whether the speed test chose the CPU over Vulkan on this PC. Judged on
+    /// the model the operator named, or on every file in the folder.
+    /// </summary>
+    public static bool CpuBeatsVulkan()
+    {
+        var settings = TranscriptionSettingsStore.Load();
+        var english = TranscriptionSettingsStore.UsesEnglishMode(settings.EnglishMode, settings.Language,
+                                                                 settings.EnglishModelPath);
+        var named = FileOf(english ? settings.EnglishModelPath : settings.ModelPath);
+        return ModelChoice.CpuBeatsVulkan(named is { } file ? new[] { file } : FolderModels(),
+                                          SpeedStore.Load(), settings.Language);
+    }
+
+    /// <summary>The engines worth measuring here: CUDA alone where it works, otherwise Vulkan against the CPU.</summary>
+    public static IReadOnlyList<string> EnginesToMeasure()
+    {
+        var gpu = InspectGpu();
+        return EnginePreference switch
+        {
+            "cpu" => new[] { "CPU" },
+            "vulkan" when gpu.VulkanReady => new[] { "Vulkan" },
+            "auto" or "cuda" when gpu.CudaReady && !SpeedStore.Load().CannotLoad("CUDA") => new[] { "CUDA" },
+            "auto" when gpu.VulkanReady => new[] { "CPU", "Vulkan" },
+            _ => new[] { "CPU" },
+        };
     }
 
     /// <summary>True once a model has loaded in this process, after which the engine cannot change until relaunch.</summary>
@@ -344,8 +430,9 @@ public static class WhisperRuntime
     public static string PredictEngine(GpuStatus status)
     {
         var preference = EnginePreference;
-        if ((preference is "auto" or "cuda") && status.CudaReady) return "CUDA";
-        if ((preference is "auto" or "vulkan") && status.VulkanReady) return "Vulkan";
+        if ((preference is "auto" or "cuda") && status.CudaReady && !SpeedStore.Load().CannotLoad("CUDA")) return "CUDA";
+        if (preference == "vulkan" && status.VulkanReady) return "Vulkan";
+        if (preference == "auto" && status.VulkanReady && !CpuBeatsVulkan()) return "Vulkan";
         return "CPU";
     }
 
@@ -486,7 +573,7 @@ public static class WhisperRuntime
                        : "");
         }
 
-        if (status.VulkanReady && EnginePreference != "cpu")
+        if (status.VulkanReady && EnginePreference != "cpu" && !CpuBeatsVulkan())
         {
             return "Speech recognition is running on the CPU, although this PC has a GPU the Vulkan engine " +
                    "could use. With the GPU driver up to date, Settings ▸ Speech recognition ▸ Engine can " +
@@ -511,6 +598,7 @@ public static class WhisperRuntime
                 "This PC will transcribe on its GPU through Vulkan. The NVIDIA CUDA engine is faster " +
                 "still — Settings ▸ Speech recognition says how to enable it.",
             "Vulkan" => null,
+            _ when status.VulkanReady && EnginePreference == "auto" && !status.CudaFixable => null,
             _ when status.CudaFixable || status.VulkanReady =>
                 "This PC will transcribe on the CPU — several times slower than its GPU, so the live " +
                 "transcript falls further behind. Settings ▸ Speech recognition says how to change that.",
@@ -556,6 +644,12 @@ public static class WhisperRuntime
         {
             return "Speech is recognised on the CPU because the engine setting says so. That works on every PC " +
                    "and is simply slower, so the live transcript runs further behind the room." + fixedNote;
+        }
+
+        if (preference == "auto" && status.VulkanReady)
+        {
+            return "Speech is recognised on the CPU: the speed test found it the better choice than this PC's GPU " +
+                   "through Vulkan. Engine ▸ Vulkan uses the GPU anyway." + fixedNote;
         }
 
         if (!status.HasCudaBackend && !status.HasVulkanBackend)
@@ -708,12 +802,17 @@ public static class WhisperRuntime
     };
 
     /// <summary>
-    /// Threads for the engine that loaded. On a GPU they only feed the card,
-    /// so they stay clear of the recorder and the UI.
+    /// Threads for the engine that loaded: on the CPU the count the speed
+    /// test found fastest, or the rule. On a GPU they only feed the card, so
+    /// they stay clear of the recorder and the UI.
     /// </summary>
-    public static int Threads => LoadedRuntimeLabel == "CPU"
-        ? CpuTuning.Threads(CpuTuning.PhysicalCores(), Environment.ProcessorCount)
-        : Math.Max(1, Environment.ProcessorCount - 2);
+    public static int Threads => ThreadsFor(LoadedRuntimeLabel);
+
+    public static int ThreadsFor(string engine) => engine != "CPU"
+        ? Math.Max(1, Environment.ProcessorCount - 2)
+        : SpeedStore.Load().Threads is > 0 and var measured
+            ? measured
+            : CpuTuning.Threads(CpuTuning.PhysicalCores(), Environment.ProcessorCount);
 
     /// <summary>
     /// The model path in a form whisper.cpp can open, or null when there is
@@ -749,6 +848,31 @@ public static class WhisperRuntime
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetShortPathName(string longPath, StringBuilder shortPath, uint bufferLength);
+
+    /// <summary>
+    /// What a live meeting with this model will be like here, from the speed
+    /// test: null before it has run, or when the model simply keeps up.
+    /// </summary>
+    public static string? SpeedWarning(string modelPath, string? language)
+    {
+        var engine = PredictEngine(InspectGpu());
+        if (FileOf(modelPath) is not { } file || SpeedOf(modelPath, engine) is not { } speed) return null;
+        if (speed.Failed is { } failed)
+            return "The speed test could not use " + file.Name + " on this PC: " + failed + ".";
+        if (ModelChoice.LiveRtf(speed, file.Name, language) is not { } rtf || rtf <= CpuTuning.KeepsUpRtf) return null;
+
+        var lost = ModelChoice.LostMinutesPerHour(rtf);
+        var advice = ModelChoice.PickLive(FolderModels(), SpeedStore.Load(), engine, language) is { } better &&
+                     better.Name != file.Name &&
+                     ModelChoice.LiveRtf(SpeedOf(better.Path, engine), better.Name, language) <= CpuTuning.KeepsUpRtf
+            ? " " + better.Name + " keeps up here: use it live, and " + file.Name + " as the Final pass model."
+            : " A smaller model live and this one as the Final pass model avoids that.";
+        return (lost >= 1
+                   ? file.Name + " is too slow for live text on this PC: an hour-long meeting would lose about " +
+                     lost.ToString("0") + " minutes of it. The MP3 is not affected."
+                   : file.Name + " barely keeps up on this PC, so live text can lag or skip parts when other apps are busy.")
+               + advice;
+    }
 
     /// <summary>"ggml-small.en.bin" reads better in a header as "small.en".</summary>
     public static string ShortModelName(string fileName)

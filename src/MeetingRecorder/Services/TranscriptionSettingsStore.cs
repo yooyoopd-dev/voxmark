@@ -19,7 +19,7 @@ public static class TranscriptionSettingsStore
 
     public sealed class Settings
     {
-        /// <summary>Absolute path to a local ggml model, or empty to auto-detect in the Models folder.</summary>
+        /// <summary>Absolute path to a local ggml model, or empty to let VoxMark pick from the Models folder.</summary>
         public string ModelPath { get; set; } = "";
 
         /// <summary>Whether the setup screen's toggle starts on.</summary>
@@ -88,8 +88,9 @@ public static class TranscriptionSettingsStore
 
         /// <summary>
         /// The English-accuracy model (distil-large-v3.5 is the one the plan names),
-        /// or empty. Never auto-picked from the Models folder: an English-only
-        /// model chosen by accident would ruin a Korean meeting.
+        /// or empty. English mode is never entered by itself; without it an
+        /// English-only file is still a candidate, for English meetings only
+        /// (<see cref="ModelChoice"/>).
         /// </summary>
         public string EnglishModelPath { get; set; } = "";
 
@@ -100,8 +101,9 @@ public static class TranscriptionSettingsStore
         public string FinalPass { get; set; } = "off";
 
         /// <summary>
-        /// The model the final pass decodes with, or empty for the model the
-        /// meeting itself was transcribed with. The lever that makes the final
+        /// The model the final pass decodes with, or empty for the most
+        /// accurate file in the Models folder, or the meeting's own model when
+        /// nothing there beats it. The lever that makes the final
         /// pass more accurate than live: a larger model than live can afford.
         /// </summary>
         public string FinalModelPath { get; set; } = "";

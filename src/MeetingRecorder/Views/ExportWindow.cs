@@ -569,9 +569,14 @@ public sealed class ExportWindow : ShellWindow
             var plan = FinalTranscriber.PlanFor(_session);
             var name = plan.Model.Name.Length > 0 ? plan.Model.Name : "no model";
             modelLine = (plan.Notice is null ? "" : plan.Notice + " ") + (plan.SeparateModel
-                ? "Uses " + name + ", the final pass model set in Settings."
+                ? "Uses " + name + (plan.Automatic
+                    ? ", the most accurate model in the Models folder and a better one than the live transcript had."
+                    : ", the final pass model set in Settings.")
                 : "Uses " + name + ", the same model as the live transcript — set a Final pass model in Settings " +
-                  "(e.g. a larger one) for a more accurate pass.");
+                  "(e.g. a larger one) for a more accurate pass.") +
+                (FinalTranscriber.EstimateSeconds(_session, plan) is { } seconds
+                    ? " Takes about " + Math.Max(1, Math.Ceiling(seconds / 60)).ToString("0") + " min on this PC."
+                    : "");
         }
         catch (Exception ex)
         {
@@ -582,7 +587,7 @@ public sealed class ExportWindow : ShellWindow
         var complete = TranscriptStore.IsComplete(_session.FinalTranscriptPath);
         _finalStatus.Text = (missing >= 1 && !complete
             ? "The live transcript is missing " + Ui.Clock(missing) + " of this recording because recognition did " +
-              "not keep up. Re-transcribing fills it in; without a GPU that can take longer than the meeting did. "
+              "not keep up. Re-transcribing fills it in. "
             : "") + (complete
             ? "A final transcript exists (_final.md). Running again starts it over. "
             : "Decodes the MP3 again with long chunks cut at every mark. Writes _final.md and _compare.md beside " +

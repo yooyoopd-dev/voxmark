@@ -143,6 +143,52 @@ jobs:
           }
           if ($failed) { exit 1 }
 
+      # The only place the finished exe recognises speech before a user has it:
+      # the native engine out of the single file, the short encoder window,
+      # and a model under a Hangul path. The release run builds the commit
+      # this already passed on, and must not depend on a download.
+      - name: Cache the speech model
+        if: inputs.version == '' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache@v4
+        with:
+          path: speech-model
+          key: speech-model-small-q8_0
+
+      - name: Run the Full EXE's speed test
+        if: inputs.version == '' && !startsWith(github.ref, 'refs/tags/')
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $cached = "speech-model/ggml-small-q8_0.bin"
+          if (-not (Test-Path $cached)) {
+              New-Item -ItemType Directory -Force speech-model | Out-Null
+              curl.exe -fL --retry 3 -o $cached https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $folder = Join-Path $env:RUNNER_TEMP ([string][char]0xBAA8 + [char]0xB378)
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          $model = Join-Path $folder "ggml-small-q8_0.bin"
+          Copy-Item $cached $model
+
+          $failed = $false
+          foreach ($language in "ko", "en") {
+              $output = Join-Path $env:RUNNER_TEMP "speed-$language.json"
+              $process = Start-Process publish/full/VoxMark.exe -Wait -PassThru -ArgumentList `
+                  "--speed-test", "`"$model`"", $language, "cpu", "4,2", "`"$output`"", $PID
+              if (-not (Test-Path $output)) {
+                  Write-Host "::error::The speed test wrote nothing (exit code $($process.ExitCode))"
+                  exit 1
+              }
+              $result = Get-Content $output -Raw -Encoding utf8 | ConvertFrom-Json
+              $result | Format-List | Out-String | Write-Host
+              if ($result.Error -or $result.Engine -ne "CPU" -or -not ($result.ShortRtf -gt 0) -or
+                  $result.CharacterErrorRate -gt 0.2) {
+                  Write-Host "::error::The speed test failed for $language"
+                  $failed = $true
+              }
+          }
+          if ($failed) { exit 1 }
+
       # Actions artifact storage is a quota, and two exes are ~390 MB a run,
       # so keep only the newest artifact and delete the rest before uploading
       # this run's. Not on pull requests: that token may not hold actions:

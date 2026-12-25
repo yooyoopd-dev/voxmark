@@ -105,10 +105,14 @@ access and copy the file across.
 | English | `ggml-distil-large-v3.5.bin` (~1.5 GB, below) | `ggml-small.en.bin` (~490 MB) | `ggml-distil-large-v3.5.bin` |
 
 **Without an NVIDIA GPU** a large model usually cannot keep up, and the live
-text then skips parts of the meeting (the MP3 never does). Use the small model
-as the speech model and set the large one as **Settings → Final pass model**:
-when live text is missing, the screen after Stop offers to transcribe the MP3
-again. Expect that to take a while, possibly longer than the meeting.
+text then skips parts of the meeting (the MP3 never does). Put both files of
+your language's row in the Models folder and leave the models on **automatic**
+in Settings. VoxMark times each one on this PC in the background, never while
+recording, and uses the most accurate model that keeps up during the meeting.
+The more accurate one transcribes the MP3 afterwards, when you ask for it on
+the screen after Stop, which also says roughly how long it will take.
+**Settings → Speed on this PC** shows the measurements. A model you pick with
+**Browse** is never replaced.
 
 The `.en` models are English-only and noticeably better at English than the
 multilingual ones of the same size.
@@ -522,6 +526,9 @@ Galaxy Book 4 Ultra (CUDA RTX 4050): ggml-large-v3-turbo-q8_0.bin
 
 English meetings on CUDA: ggml-distil-large-v3.5.bin — https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin
 
-Galaxy Book (Non-CUDA): ggml-small-q5_1.bin (English only: ggml-small.en-q5_1.bin)
+Galaxy Book (Non-CUDA): ggml-small-q8_0.bin and ggml-large-v3-turbo-q8_0.bin (English: ggml-small.en.bin and ggml-distil-large-v3.5.bin)
 
 https://developer.nvidia.com/cuda-12-0-0-download-archive
+
+The speed test's two spoken sentences are from Google's
+[FLEURS](https://huggingface.co/datasets/google/fleurs), CC BY 4.0.

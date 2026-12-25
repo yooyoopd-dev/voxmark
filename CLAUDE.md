@@ -89,8 +89,9 @@ interaction rule.
     app-wide settings, in `%LocalAppData%` — see "Settings vs. Setup").
     Speech recognition adds `WhisperRuntime` (finds the natives and the model
     file) and `TranscriptionService` (the pipeline) — **the only files
-    that name a Whisper.net type, with `FinalTranscriber` and `ChunkDecoder`, and the only four Lite removes from
-    compilation**; plus `TranscriptStore` (`transcript.jsonl`, fsync per
+    that name a Whisper.net type, with `FinalTranscriber`, `ChunkDecoder`
+    and `SpeedTest` (and `SpeedTester`, which only starts it), and the only
+    six Lite removes from compilation**; plus `TranscriptStore` (`transcript.jsonl`, fsync per
     segment), `TranscriptMapper` (segment → mark attribution) and
     `TranscriptionSettingsStore`, all of which build into both editions so
     Lite can still open and export a session Full recorded.
@@ -296,9 +297,6 @@ list and the sections it touches as each issue lands.
   every minute while recording.
 - **#33 Post-recording flow** — finishing the export screen around the
   final pass below; live corrections offered as dictionary rules first.
-- **#75 Speed test and automatic model choice** — the app measures this PC
-  with `--speed-test` and picks the live and final models when none is set.
-  See `docs/cpu-accuracy-plan.md`, D and E.
 - **#32 Test matrix** — run on the user's laptop; its results set the
   defaults, including whether 24 s live chunks stay.
 
@@ -449,6 +447,31 @@ which CI runs against the base branch on 30 minutes of audio per language
 (`accuracy.yml`, #72). The operator cannot test every build, so keep that
 path shared; `docs/cpu-accuracy-plan.md` holds the measurements.
 
+### The PC is measured, not guessed (#75)
+
+`SpeedTester` starts `VoxMark.exe --speed-test` (`SpeedTest`) once per model
+and engine it has no figure for, from the Library and after Settings closes.
+A child process, because an engine can be chosen once per process and a
+driver crash must not take the app down. **It never runs during a recording
+or a final pass**: both call `SpeedTester.Stop()` first, which kills the
+child. The child decodes one embedded sentence whose text is known, so an
+engine that returns the wrong words is excluded, not just timed.
+
+Results go to `%LocalAppData%\VoxMark\speed.json` (`SpeedStore`; not
+Documents, which OneDrive may share between PCs). A live meeting's own speed
+is blended in afterwards. `ModelChoice` holds the rules, pure and tested:
+
+- **Live:** the most accurate file in the Models folder at or under 0.65 of
+  real time. Unmeasured, a CPU gets the best small model and a GPU the best
+  one. English-only files are candidates for English meetings only.
+- **Final pass:** the most accurate file, if it beats the live model.
+- **Engine on `auto`:** CUDA where it loads; otherwise Vulkan unless the CPU
+  measured better. A slow GPU gets the CPU's chunk lengths and no beam.
+- **A model the operator named is never replaced**; Setup and Settings say
+  how many minutes of text it would lose instead.
+
+CI runs the finished exe's speed test on Windows, from a Hangul path.
+
 **No context between chunks** (`WithNoContext`). Carrying the previous
 chunk's text into the next is how one repeated or invented sentence feeds
 itself forward; the vocabulary prompt is still applied to every chunk.
@@ -560,7 +583,8 @@ again after Stop — the live processor is already disposed — with chunks of
 16–28 s planned by `ChunkPlanner.Plan` around every mark boundary, into
 `transcript.final.jsonl`. It is only more accurate than live if it uses a
 better model (#66): `FinalTranscriber.PlanFor` takes `retranscribe.json`'s
-model, then Settings' **Final pass model** (`FinalModelPath`), then the model
+model, then Settings' **Final pass model** (`FinalModelPath`), then the best
+file in the Models folder if it beats the live model (#75), then the model
 the meeting itself used (`session.Options`, not today's Settings); an
 English-only final model is not used for a non-English meeting. It always uses
 beam 5 unless Accuracy is `fast`, skips silent chunks like live
@@ -606,14 +630,15 @@ Two exes from this one source tree, selected by an MSBuild property:
 
 Lite defines `VOXMARK_LITE`, references none of the Whisper packages, and
 `<Compile Remove>`s `WhisperRuntime.cs`, `TranscriptionService.cs`,
-`FinalTranscriber.cs` and `ChunkDecoder.cs`. Its
+`FinalTranscriber.cs`, `ChunkDecoder.cs`, `SpeedTest.cs` and `SpeedTester.cs`. Its
 Setup screen has no transcription row at all — **compiled out, not greyed
 out**, which is the user's explicit choice: an operator who only ever marks
 speakers should see the screen they already know.
 
-Keep the `#if !VOXMARK_LITE` surface as small as it is now — three regions in
-`SetupWindow`, three in `RecordingWindow`, three in `ExportWindow` (the final
-pass), and the four removed files. Anything
+Keep the `#if !VOXMARK_LITE` surface as small as it is now — the
+speech parts of `SetupWindow`, `RecordingWindow`, `SettingsWindow` and
+`ExportWindow`, a few lines in `LibraryWindow` and `App.xaml.cs` for the
+speed test, and the six removed files. Anything
 that does not name a Whisper.net type belongs in both editions, so that a
 session recorded on a Full machine still opens, exports and reads correctly
 in Lite.

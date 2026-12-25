@@ -638,6 +638,9 @@ public sealed class RecordingWindow : ShellWindow
 
     private void StartRecording(int deviceNumber)
     {
+#if !VOXMARK_LITE
+        SpeedTester.Stop();
+#endif
         try
         {
             _capture.Start(deviceNumber, _session.SessionFolder, _session.AudioBaseName,

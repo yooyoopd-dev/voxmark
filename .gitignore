@@ -12,6 +12,8 @@ Thumbs.db
 
 ## Recordings produced by the app (never commit user audio)
 *.wav
+# The speed test's own samples, not recordings.
+!src/MeetingRecorder/SpeedTest/*.wav
 *.mp3
 Recordings/
 Sessions/
